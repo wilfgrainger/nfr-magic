@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nfr-magic · NFR and compliance review for UK financial services</title>
+<meta name="description" content="Open-source agent skill, CLI and CI gate. Reviews code, IaC and design documents against non-functional requirements and maps every gap to OWASP, CIS, NCSC CAF, UK GDPR, PRA/FCA, DORA, PCI DSS and ISO 27001.">
+<meta property="og:title" content="nfr-magic">
+<meta property="og:description" content="Evidence-linked NFR and compliance review for UK financial services. Agent skill, CLI, CI gate and an interactive system map.">
+<meta property="og:image" content="/assets/og.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt">
+<style>
+:root{--void:#07090d;--surface:#0d1117;--raised:#141b25;--ink:#e6edf3;--ink2:#9aa7b4;--ink3:#7b8794;--hair:#2a3544;--accent:#6ea8ff;--pass:#3ddc97;--crit:#ff6b7a;--high:#ff9f43;--med:#f2d04b;--low:#5bc0ff;
+--sans:Inter,"SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:16px/1.6 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;background:
+radial-gradient(100% 60% at 50% -5%,rgba(110,168,255,.16),transparent 60%),
+linear-gradient(rgba(110,168,255,.07) 1px,transparent 1px) 0 0/120px 120px,linear-gradient(90deg,rgba(110,168,255,.07) 1px,transparent 1px) 0 0/120px 120px,
+linear-gradient(rgba(110,168,255,.035) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,rgba(110,168,255,.035) 1px,transparent 1px) 0 0/24px 24px,var(--void)}
+a{color:var(--accent);text-decoration:none}
+nav{display:flex;align-items:center;gap:22px;padding:18px 32px;max-width:1240px;margin:0 auto}
+nav .b{display:flex;gap:10px;align-items:center;font-weight:800;color:var(--ink)}
+nav .sp{flex:1}
+nav a.l{color:var(--ink2);font-size:14.5px;font-weight:600}
+nav a.l:hover{color:var(--ink)}
+.hero{max-width:1240px;margin:0 auto;padding:56px 32px 28px;text-align:center}
+.eyebrow{display:inline-flex;gap:8px;align-items:center;font:600 12.5px var(--mono);color:var(--ink2);border:1px solid var(--hair);padding:5px 12px;border-radius:999px;background:rgba(13,17,23,.7)}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--pass);box-shadow:0 0 10px var(--pass)}
+h1{font-size:clamp(36px,5.6vw,68px);line-height:1.04;letter-spacing:-.035em;margin:22px auto 16px;max-width:15ch}
+h1 em{font-style:normal;background:linear-gradient(90deg,var(--accent),var(--pass));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--ink2);font-size:19px;max-width:62ch;margin:0 auto}
+.cta{display:flex;gap:12px;justify-content:center;margin:30px 0 10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 18px;border-radius:10px;font-weight:700;border:1px solid var(--hair);color:var(--ink);background:var(--raised)}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#06101f}
+.install{display:inline-flex;gap:14px;align-items:center;margin-top:14px;font:14px var(--mono);color:var(--ink2);background:var(--surface);border:1px solid var(--hair);border-radius:10px;padding:10px 14px}
+.install b{color:var(--pass);font-weight:500}
+.install button{border:1px solid var(--hair);background:var(--raised);color:var(--ink2);border-radius:6px;font:12px var(--sans);padding:3px 8px;cursor:pointer}
+.stage{max-width:1320px;margin:26px auto 0;padding:0 24px}
+.frame{border:1px solid var(--hair);border-radius:16px;overflow:hidden;background:var(--surface);box-shadow:0 30px 120px rgba(0,0,0,.6),0 0 0 1px rgba(110,168,255,.06);position:relative}
+.frame .chrome{display:flex;gap:7px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--hair);font:12px var(--mono);color:var(--ink3)}
+.frame .chrome i{width:10px;height:10px;border-radius:50%;background:var(--hair)}
+.frame iframe{display:block;width:100%;height:min(82vh,860px);border:0;background:var(--void)}
+.frame .tabs{margin-left:auto;display:flex;gap:6px}
+.frame .tabs button{border:1px solid var(--hair);background:none;color:var(--ink2);border-radius:6px;font:12px var(--sans);padding:3px 9px;cursor:pointer}
+.frame .tabs button.on{color:var(--ink);border-color:var(--accent)}
+section{max-width:1180px;margin:0 auto;padding:84px 32px 0}
+h2{font-size:clamp(26px,3.4vw,38px);letter-spacing:-.02em;margin:0 0 10px}
+.sub{color:var(--ink2);max-width:66ch;margin:0 0 30px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.card{border:1px solid var(--hair);border-radius:14px;padding:20px;background:rgba(13,17,23,.75)}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0;color:var(--ink2);font-size:14.5px}
+.card .k{font:600 11.5px var(--mono);color:var(--accent);letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--hair);border-radius:14px;overflow:hidden}
+.flow div{padding:20px;border-left:1px solid var(--hair);background:rgba(13,17,23,.75)}
+.flow div:first-child{border-left:0}
+.flow b{display:block;font:600 12px var(--mono);color:var(--ink3);margin-bottom:6px}
+.flow p{margin:0;color:var(--ink2);font-size:14.5px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+td,th{text-align:left;padding:10px 12px;border-bottom:1px solid var(--hair)}
+th{color:var(--ink3);font:700 11.5px var(--sans);letter-spacing:.12em;text-transform:uppercase}
+td code{font:13px var(--mono);color:var(--ink)}
+td.y{color:var(--pass)} td.n{color:var(--ink3)}
+pre{background:var(--surface);border:1px solid var(--hair);border-radius:12px;padding:16px 18px;overflow:auto;font:13.5px/1.6 var(--mono);color:var(--ink)}
+pre .c{color:var(--ink3)}
+.note{border:1px solid var(--hair);border-left:3px solid var(--accent);border-radius:10px;padding:12px 16px;color:var(--ink2);background:rgba(13,17,23,.75)}
+footer{max-width:1180px;margin:90px auto 0;padding:28px 32px 50px;border-top:1px solid var(--hair);color:var(--ink3);font-size:13.5px;display:flex;gap:20px;flex-wrap:wrap}
+@media(max-width:800px){.flow{grid-template-columns:1fr 1fr}nav a.l{display:none}}
+</style>
+</head>
+<body>
+<nav>
+  <span class="b"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8.5 4.9v9.8L12 21.6 3.5 16.7V6.9z" fill="none" stroke="#6ea8ff" stroke-width="1.8"/><path d="M8 12.2l2.7 2.7L16.2 9" fill="none" stroke="#3ddc97" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>nfr-magic</span>
+  <span class="sp"></span>
+  <a class="l" href="#how">How it works</a><a class="l" href="#standards">Standards</a><a class="l" href="#ci">CI</a><a class="l" href="/demo/">Live report</a>
+  <a class="btn" href="https://github.com/OWNER/nfr-magic" id="gh">GitHub</a>
+</nav>
+
+<header class="hero">
+  <span class="eyebrow"><i></i>Open source · Apache-2.0 · runs offline</span>
+  <h1>Every NFR gap, mapped to <em>the control it breaks</em>.</h1>
+  <p class="lede">An agent skill, CLI and CI gate for UK financial services. It reviews code, infrastructure as code and design documents, then traces every finding to OWASP, CIS, NCSC CAF, UK GDPR, PRA and FCA rules, DORA, PCI DSS and ISO 27001, with file and line evidence.</p>
+  <div class="cta">
+    <a class="btn p" href="/demo/design.html?autoplay=1">▶ Open the live report</a>
+    <a class="btn" href="#install">Install</a>
+  </div>
+  <div class="install"><span>$ <b>uvx nfr-magic</b> ci . --standards uk-fs</span><button onclick="navigator.clipboard&&navigator.clipboard.writeText('uvx nfr-magic ci . --standards uk-fs');this.textContent='copied'">copy</button></div>
+</header>
+
+<div class="stage">
+  <div class="frame">
+    <div class="chrome"><i></i><i></i><i></i><span style="margin-left:8px">report.html · single file, no server, no network</span>
+      <span class="tabs"><button class="on" data-src="/demo/design.html?autoplay=1">Design review</button><button data-src="/demo/index.html">Repo review</button></span></div>
+    <iframe id="demo" title="Live nfr-magic report" src="/demo/design.html?autoplay=1" loading="lazy"></iframe>
+  </div>
+</div>
+
+<section id="how">
+  <h2>Deterministic where it can be. Cited where it can't.</h2>
+  <p class="sub">Detectors find what code and IaC prove. An agent judges what only a reader can, and every verdict is checked before it counts: the cited file must exist, the line must be in range, the quote must match.</p>
+  <div class="flow">
+    <div><b>01 · scan</b><p>52 offline detectors across Terraform, CloudFormation, Python, Dockerfiles, workflows and docs. Imports Checkov, Trivy, Prowler, Semgrep, gitleaks and OSV results.</p></div>
+    <div><b>02 · judge</b><p>The agent decides design-level checks one by one, with file, line and quote. Unsure means abstain, never guess.</p></div>
+    <div><b>03 · verify</b><p><code>nfr-magic verify</code> rejects verdicts whose evidence doesn't check out, and re-queues them when the evidence changes.</p></div>
+    <div><b>04 · render</b><p>Interactive system map, traceability matrix, SARIF, Security Hub ASFF, OSCAL and a CI gate.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Built for the people who sign it off</h2>
+  <p class="sub">One run, four audiences.</p>
+  <div class="grid">
+    <div class="card"><div class="k">Platform &amp; security engineers</div><h3>A gate that explains itself</h3><p>SARIF in code scanning, stable finding IDs, fixes per finding, and no network calls in CI.</p></div>
+    <div class="card"><div class="k">Architects &amp; design authorities</div><h3>Review the HLD before the code</h3><p>Design mode reads documents, draws the system and puts resilience, third-party and data gaps on the components they affect.</p></div>
+    <div class="card"><div class="k">Risk, compliance &amp; audit</div><h3>Traceability you can test</h3><p>Every mapping has a relationship and review status. Audit view prints. OSCAL and ASFF export into the tools you already run.</p></div>
+    <div class="card"><div class="k">Everyone else</div><h3>Open, offline, Apache-2.0</h3><p>Python standard library only. Standards cited by ID and version, never reproduced.</p></div>
+  </div>
+</section>
+
+<section id="standards">
+  <h2>18 standards packs, versioned</h2>
+  <p class="sub">Pick packs or presets per run. Citations carry the version, for example <code>dora@2022:Art.11</code> or <code>ncsc-caf@4.0:B5</code>.</p>
+  <table>
+    <tr><th>Area</th><th>Packs</th></tr>
+    <tr><td>Application security</td><td><code>owasp-asvs</code> <code>owasp-top10</code> <code>owasp-llm</code></td></tr>
+    <tr><td>Controls frameworks</td><td><code>cis-controls</code> <code>cis-aws</code> <code>nist-csf</code> <code>iso27001</code> <code>cyber-essentials</code></td></tr>
+    <tr><td>UK regulation</td><td><code>ncsc-caf</code> <code>uk-gdpr</code> <code>pra-opres</code> <code>pra-outsourcing</code> <code>fca-sysc</code> <code>pra-model-risk</code></td></tr>
+    <tr><td>EU and payments</td><td><code>dora</code> <code>pci-dss</code></td></tr>
+    <tr><td>Quality and accessibility</td><td><code>iso25010</code> <code>wcag22</code></td></tr>
+  </table>
+</section>
+
+<section id="install">
+  <h2>Install in one line</h2>
+  <pre><span class="c"># run without installing</span>
+uvx nfr-magic ci . --standards uk-fs --fail-on high
+
+<span class="c"># or install, then review a design document folder</span>
+pip install nfr-magic
+nfr-magic scan docs/ --inputs design
+nfr-magic status --out .nfr-magic    <span class="c"># the agent works the queue</span>
+nfr-magic report --out .nfr-magic
+
+<span class="c"># as an MCP server for any agent</span>
+{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["nfr-magic", "mcp"]}}}</pre>
+</section>
+
+<section id="ci">
+  <h2>In CI</h2>
+  <pre>- uses: OWNER/nfr-magic@v0.2.0
+  with:
+    standards: uk-fs
+    fail-on: high</pre>
+  <p class="note">Automated, evidence-linked advisory review. Not a certification or attestation. See LIMITATIONS.md for what it does not do.</p>
+</section>
+
+<footer><span>nfr-magic · Apache-2.0</span><a href="/llms.txt">llms.txt</a><a href="/demo/">Live report</a><span>Standards are cited by identifier only. All trademarks belong to their owners.</span></footer>
+<script>
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
+  document.getElementById('demo').src = b.dataset.src;
+});
+</script>
+</body>
+</html>

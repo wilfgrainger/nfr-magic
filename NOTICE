@@ -1,0 +1,24 @@
+nfr-magic
+Copyright 2026 The nfr-magic contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material
+--------------------
+nfr_magic/data/asvs/asvs-5.0.0.csv
+  OWASP Application Security Verification Standard 5.0.0, (c) OWASP Foundation.
+  Licensed under Creative Commons Attribution-ShareAlike 4.0 International.
+  See nfr_magic/data/asvs/LICENSE. Unmodified except for file name.
+
+nfr_magic/data/cwe-top10-2025.json
+  CWE lists derived from the OWASP Top 10:2025, (c) OWASP Foundation, CC BY-SA 4.0.
+
+Standards referenced by identifier only
+---------------------------------------
+CIS Controls and CIS Benchmarks (Center for Internet Security), ISO/IEC 27001 and ISO/IEC 25010
+(ISO/IEC), PCI DSS (PCI Security Standards Council), NCSC Cyber Assessment Framework and Cyber
+Essentials (UK National Cyber Security Centre), Bank of England / PRA and FCA publications, and EU
+Regulation 2022/2554 (DORA) are referenced by control identifier, section or topic only. No text from
+these documents is reproduced. All titles shown for them are the nfr-magic maintainers' own short
+descriptions. Users must consult the issuing bodies for authoritative text. All trademarks belong to
+their owners; no endorsement is implied.

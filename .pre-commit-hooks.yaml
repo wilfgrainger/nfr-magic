@@ -1,0 +1,8 @@
+- id: nfr-magic
+  name: nfr-magic gate
+  description: NFR and compliance gate (deterministic, offline). Fails on high or critical findings.
+  entry: nfr-magic ci . --out .nfr-magic --fail-on high
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-push]

@@ -1,0 +1,10 @@
+OWASP Application Security Verification Standard 5.0.0
+Copyright (c) OWASP Foundation
+https://github.com/OWASP/ASVS
+
+This file (asvs-5.0.0.csv) is licensed under the Creative Commons Attribution-ShareAlike 4.0
+International License: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+It is distributed unmodified, separately from the nfr-magic source code (Apache-2.0). Any adaptation
+of this file must be shared under CC BY-SA 4.0. Recommended citation format for requirements:
+v5.0.0-<requirement id without the leading V>, e.g. v5.0.0-8.2.1.

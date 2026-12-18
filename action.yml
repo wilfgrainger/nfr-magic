@@ -1,0 +1,81 @@
+name: "nfr-magic"
+description: "NFR and compliance review for UK financial services. Maps findings to OWASP, CIS, NCSC CAF, UK GDPR, PRA/FCA, DORA, PCI DSS and ISO 27001, uploads SARIF, and gates the build."
+author: "nfr-magic contributors"
+branding:
+  icon: "shield"
+  color: "blue"
+inputs:
+  path:
+    description: "Folder to review"
+    default: "."
+  standards:
+    description: "Packs or presets, comma separated (uk-fs, all, or pack ids)"
+    default: "uk-fs"
+  fail-on:
+    description: "Lowest severity that fails the build: critical, high, medium, low"
+    default: "high"
+  inputs:
+    description: "code,iac,docs or design"
+    default: "code,iac,docs"
+  import:
+    description: "Optional scanner outputs to map (SARIF, Checkov, Trivy, Prowler OCSF, Semgrep, gitleaks, OSV-Scanner JSON). Space separated globs."
+    default: ""
+  upload-sarif:
+    description: "Upload results.sarif to GitHub code scanning (needs security-events: write)"
+    default: "true"
+  version:
+    description: "nfr-magic version to install from PyPI (blank = latest)"
+    default: ""
+outputs:
+  report:
+    description: "Path to the HTML report"
+    value: ${{ steps.run.outputs.report }}
+  failing:
+    description: "Number of failing findings (all severities)"
+    value: ${{ steps.run.outputs.failing }}
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: "3.12"
+    - name: Install nfr-magic
+      shell: bash
+      env:
+        NFR_VERSION: ${{ inputs.version }}
+      run: python -m pip install --disable-pip-version-check "nfr-magic${NFR_VERSION:+==$NFR_VERSION}"
+    - name: Run review
+      id: run
+      shell: bash
+      env:
+        NFR_PATH: ${{ inputs.path }}
+        NFR_STANDARDS: ${{ inputs.standards }}
+        NFR_FAIL_ON: ${{ inputs.fail-on }}
+        NFR_INPUTS: ${{ inputs.inputs }}
+        NFR_IMPORT: ${{ inputs.import }}
+      run: |
+        set +e
+        args=(ci "$NFR_PATH" --out .nfr-magic --standards "$NFR_STANDARDS" --inputs "$NFR_INPUTS" --fail-on "$NFR_FAIL_ON")
+        if [ -n "$NFR_IMPORT" ]; then args+=(--import $NFR_IMPORT); fi
+        nfr-magic "${args[@]}"
+        code=$?
+        echo "report=.nfr-magic/report.html" >> "$GITHUB_OUTPUT"
+        echo "failing=$(python -c 'import json;d=json.load(open(".nfr-magic/findings.json"));print(sum(1 for r in d["results"] for f in r["findings"] if f["status"]=="fail"))')" >> "$GITHUB_OUTPUT"
+        cat .nfr-magic/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        echo "NFR_MAGIC_EXIT=$code" >> "$GITHUB_ENV"
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@51f77329afa6477de8c49fc9c7046c15b9a4e79d # v3.29.5
+      with:
+        sarif_file: .nfr-magic/results.sarif
+        category: nfr-magic-${{ inputs.inputs }}
+    - name: Keep the report
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: nfr-magic-report
+        path: .nfr-magic/
+        retention-days: 30
+    - name: Gate
+      shell: bash
+      run: exit "${NFR_MAGIC_EXIT:-0}"

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nfr-magic"
+dynamic = ["version"]
+description = "Non-functional requirements and compliance mapping (OWASP, CIS, NCSC CAF, NIST CSF, UK GDPR, PRA/FCA, DORA, PCI DSS, ISO 27001) for code, IaC and design docs, with an interactive architecture map."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["nfr", "compliance", "security", "owasp", "cis", "iso27001", "dora", "pci-dss", "terraform", "cloudformation", "agent-skill"]
+classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :: Apache Software License", "Topic :: Security"]
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6"]
+
+[project.scripts]
+nfr-magic = "nfr_magic.cli:main"
+
+[tool.setuptools]
+packages = ["nfr_magic"]
+
+[tool.setuptools.dynamic]
+version = {attr = "nfr_magic.__version__"}
+
+[tool.setuptools.package-data]
+nfr_magic = ["data/*.json", "data/asvs/*", "templates/*"]

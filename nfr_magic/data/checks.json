@@ -1,0 +1,3234 @@
+{
+ "version": "0.1.0",
+ "checks": [
+  {
+   "id": "NM-SEC-001",
+   "title": "Least-privilege IAM: no wildcard actions on wildcard resources",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "IAM and resource policies grant only the actions and resources a workload needs. No Action \"*\", and no service-wide wildcards on Resource \"*\".",
+   "verify": "Search IaC policy documents for Action \"*\" or service:* combined with Resource \"*\".",
+   "fix": "Replace wildcards with the specific actions used, scope Resource to ARNs, and add conditions. Generate a starting policy from CloudTrail access activity.",
+   "mappings": {
+    "owasp-asvs": [
+     "V8.2"
+    ],
+    "owasp-top10": [
+     "A01:2025"
+    ],
+    "cis-controls": [
+     "6",
+     "6.8"
+    ],
+    "cis-aws": [
+     "IAM"
+    ],
+    "ncsc-caf": [
+     "B2.c",
+     "B2.d"
+    ],
+    "nist-csf": [
+     "PR.AA"
+    ],
+    "pci-dss": [
+     "Req.7.2"
+    ],
+    "iso27001": [
+     "A.5.15",
+     "A.8.2"
+    ],
+    "cyber-essentials": [
+     "CE-UAC"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "iam_wildcard"
+   ],
+   "cwes": [
+    250,
+    269,
+    732
+   ],
+   "keywords": [
+    "least privilege",
+    "iam role",
+    "permission"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-002",
+   "title": "MFA for privileged, remote and externally exposed access",
+   "severity": "high",
+   "applies": [
+    "docs",
+    "iac",
+    "code"
+   ],
+   "method": "agent",
+   "requirement": "Phishing-resistant MFA is enforced for administrative access, remote access and any externally exposed application that handles sensitive data.",
+   "verify": "Check identity provider configuration, IAM Identity Center or IdP policy, and the application login flow for enforced MFA.",
+   "fix": "Enforce MFA at the IdP or IAM Identity Center. Deny console and API access without aws:MultiFactorAuthPresent for human roles.",
+   "mappings": {
+    "owasp-asvs": [
+     "V6.5"
+    ],
+    "owasp-top10": [
+     "A07:2025"
+    ],
+    "cis-controls": [
+     "6.3",
+     "6.4",
+     "6.5"
+    ],
+    "cis-aws": [
+     "IAM"
+    ],
+    "ncsc-caf": [
+     "B2.a"
+    ],
+    "nist-csf": [
+     "PR.AA"
+    ],
+    "pci-dss": [
+     "Req.8.4"
+    ],
+    "iso27001": [
+     "A.8.5"
+    ],
+    "cyber-essentials": [
+     "CE-UAC"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [
+    308
+   ],
+   "keywords": [
+    "mfa",
+    "multi-factor",
+    "multi factor",
+    "2fa",
+    "webauthn",
+    "passkey"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-003",
+   "title": "No long-lived access keys for workloads",
+   "severity": "medium",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Workloads authenticate with roles and short-lived credentials (instance or task roles, OIDC federation for CI). No IAM user access keys.",
+   "verify": "Look for IAM users with access keys in IaC and for static keys in CI configuration.",
+   "fix": "Use IAM roles for compute, OIDC federation for CI/CD, and IAM Identity Center for people. Delete IAM user keys.",
+   "mappings": {
+    "cis-controls": [
+     "5",
+     "6"
+    ],
+    "cis-aws": [
+     "IAM"
+    ],
+    "ncsc-caf": [
+     "B2.d"
+    ],
+    "nist-csf": [
+     "PR.AA"
+    ],
+    "pci-dss": [
+     "Req.8.6"
+    ],
+    "iso27001": [
+     "A.5.17",
+     "A.8.5"
+    ],
+    "cyber-essentials": [
+     "CE-UAC"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "iam_user_keys"
+   ],
+   "cwes": [
+    798
+   ],
+   "keywords": [
+    "access key",
+    "sso",
+    "federat",
+    "role"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-004",
+   "title": "Server-side authorisation on every request",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "agent",
+   "requirement": "Every endpoint enforces authorisation server-side, denies by default, and checks object-level ownership (no IDOR).",
+   "verify": "Review route handlers and middleware: is there a default-deny policy, and does every data access check the caller's rights to that object?",
+   "fix": "Centralise authorisation in middleware or a policy engine, deny by default, and add object-level checks with tests for horizontal privilege escalation.",
+   "mappings": {
+    "owasp-asvs": [
+     "V8.2",
+     "V8.3"
+    ],
+    "owasp-top10": [
+     "A01:2025"
+    ],
+    "cis-controls": [
+     "6"
+    ],
+    "ncsc-caf": [
+     "B2.a"
+    ],
+    "nist-csf": [
+     "PR.AA"
+    ],
+    "pci-dss": [
+     "Req.7"
+    ],
+    "iso27001": [
+     "A.8.3"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [
+    284,
+    285,
+    639,
+    862,
+    863,
+    918
+   ],
+   "keywords": [
+    "authoris",
+    "authoriz",
+    "entitlement",
+    "rbac",
+    "abac"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-005",
+   "title": "Central identity provider and secure sessions",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "Users authenticate through a central IdP (OIDC/SAML). Sessions and tokens are bound, short-lived, revocable and validated.",
+   "verify": "Check the authentication library, token validation (issuer, audience, signature, expiry) and session timeout and termination.",
+   "fix": "Use a maintained OIDC library, validate all token claims, set idle and absolute timeouts, and revoke sessions on logout and credential change.",
+   "mappings": {
+    "owasp-asvs": [
+     "V6.8",
+     "V7.2",
+     "V7.3",
+     "V9.1",
+     "V10.1"
+    ],
+    "owasp-top10": [
+     "A07:2025"
+    ],
+    "ncsc-caf": [
+     "B2.a"
+    ],
+    "nist-csf": [
+     "PR.AA"
+    ],
+    "pci-dss": [
+     "Req.8.3"
+    ],
+    "iso27001": [
+     "A.8.5"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [
+    287,
+    384,
+    613
+   ],
+   "keywords": [
+    "oauth",
+    "oidc",
+    "saml",
+    "idp",
+    "session",
+    "token"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-010",
+   "title": "No hardcoded secrets",
+   "severity": "critical",
+   "applies": [
+    "code",
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "No credentials, keys, tokens or private keys in source, configuration, IaC or container images.",
+   "verify": "Scan all files for key formats and credential assignments.",
+   "fix": "Remove the secret, rotate it immediately (assume it is compromised), and load it at runtime from Secrets Manager or Parameter Store.",
+   "mappings": {
+    "owasp-asvs": [
+     "V13.3"
+    ],
+    "owasp-top10": [
+     "A07:2025"
+    ],
+    "cis-controls": [
+     "3",
+     "16"
+    ],
+    "ncsc-caf": [
+     "B2.d"
+    ],
+    "nist-csf": [
+     "PR.AA",
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.8.3"
+    ],
+    "iso27001": [
+     "A.5.17"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "secrets"
+   ],
+   "cwes": [
+    259,
+    798,
+    321
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-011",
+   "title": "Secrets in a managed vault with rotation",
+   "severity": "medium",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Secrets live in a managed store (Secrets Manager, Parameter Store SecureString, Vault) with automatic rotation where supported.",
+   "verify": "Look for secrets-manager resources and rotation configuration in IaC.",
+   "fix": "Store secrets in Secrets Manager with rotation lambdas or managed rotation; grant read access per workload role.",
+   "mappings": {
+    "owasp-asvs": [
+     "V13.3"
+    ],
+    "cis-controls": [
+     "3"
+    ],
+    "ncsc-caf": [
+     "B3.c"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.8.6"
+    ],
+    "iso27001": [
+     "A.5.17",
+     "A.8.24"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "secret_rotation"
+   ],
+   "cwes": [],
+   "keywords": [
+    "secrets manager",
+    "vault",
+    "rotation",
+    "parameter store"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-012",
+   "title": "Encryption at rest for all data stores",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Databases, volumes, file systems, caches and search clusters are encrypted at rest, using customer-managed KMS keys for sensitive data.",
+   "verify": "Check storage resources for encryption settings.",
+   "fix": "Enable storage encryption (StorageEncrypted, Encrypted, AtRestEncryptionEnabled) and use a customer-managed KMS key for confidential data.",
+   "mappings": {
+    "owasp-asvs": [
+     "V14.2"
+    ],
+    "owasp-top10": [
+     "A04:2025",
+     "A06:2025"
+    ],
+    "cis-controls": [
+     "3.11"
+    ],
+    "cis-aws": [
+     "Storage"
+    ],
+    "ncsc-caf": [
+     "B3.c"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.3.5"
+    ],
+    "iso27001": [
+     "A.8.24"
+    ],
+    "uk-gdpr": [
+     "Art.32"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "pra-outsourcing": [
+     "SS2/21:DataSecurity"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "encryption_at_rest"
+   ],
+   "cwes": [
+    311,
+    312
+   ],
+   "keywords": [
+    "encrypt",
+    "kms",
+    "at rest"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-013",
+   "title": "TLS for all data in transit",
+   "severity": "high",
+   "applies": [
+    "iac",
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "All traffic uses TLS 1.2 or later, including service-to-service. No plaintext listeners, no allow-all viewer protocols, no disabled certificate verification.",
+   "verify": "Check load balancer listeners, CDN viewer policies, cache and database transit encryption, and HTTP clients that disable verification.",
+   "fix": "Redirect HTTP to HTTPS, use a TLS 1.2+ security policy (e.g. ELBSecurityPolicy-TLS13-1-2-2021-06), enable transit encryption, and never disable verification.",
+   "mappings": {
+    "owasp-asvs": [
+     "V12.1",
+     "V12.2",
+     "V12.3"
+    ],
+    "owasp-top10": [
+     "A04:2025"
+    ],
+    "cis-controls": [
+     "3.10"
+    ],
+    "ncsc-caf": [
+     "B3.b"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.4.2"
+    ],
+    "iso27001": [
+     "A.8.24"
+    ],
+    "uk-gdpr": [
+     "Art.32"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "tls_in_transit",
+    "tls_verify_disabled"
+   ],
+   "cwes": [
+    295,
+    319,
+    326
+   ],
+   "keywords": [
+    "tls",
+    "https",
+    "mtls",
+    "in transit"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-014",
+   "title": "Approved cryptography only",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "No MD5 or SHA-1 for security purposes, no DES/3DES/RC4, no ECB mode. Passwords use an adaptive KDF (Argon2id, scrypt, bcrypt, PBKDF2).",
+   "verify": "Search code for weak algorithm and mode usage, then confirm whether each use is security-relevant.",
+   "fix": "Use SHA-256+ for integrity, AES-GCM for encryption, Argon2id or bcrypt for passwords, and a crypto library's safe defaults.",
+   "mappings": {
+    "owasp-asvs": [
+     "V11.3",
+     "V11.4",
+     "V6.2"
+    ],
+    "owasp-top10": [
+     "A04:2025"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.8.3"
+    ],
+    "iso27001": [
+     "A.8.24"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "weak_crypto"
+   ],
+   "cwes": [
+    327,
+    328,
+    916
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-015",
+   "title": "Customer-managed key rotation",
+   "severity": "medium",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Customer-managed KMS keys have automatic rotation enabled.",
+   "verify": "Check KMS key resources for EnableKeyRotation / enable_key_rotation.",
+   "fix": "Set enable_key_rotation = true on symmetric customer-managed keys.",
+   "mappings": {
+    "owasp-asvs": [
+     "V11.1"
+    ],
+    "cis-controls": [
+     "3"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.3.7"
+    ],
+    "iso27001": [
+     "A.8.24"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "kms_rotation"
+   ],
+   "cwes": [
+    324
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-020",
+   "title": "Parameterised queries and no shell injection",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Queries use parameter binding or a safe ORM API. Operating system commands never interpolate untrusted input.",
+   "verify": "Search for string-built SQL and shell invocations with interpolation.",
+   "fix": "Use bound parameters, ORM query builders, and argument arrays without shell=True.",
+   "mappings": {
+    "owasp-asvs": [
+     "V1.2"
+    ],
+    "owasp-top10": [
+     "A05:2025"
+    ],
+    "cis-controls": [
+     "16"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.6.2"
+    ],
+    "iso27001": [
+     "A.8.28"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "sql_concat",
+    "shell_injection"
+   ],
+   "cwes": [
+    77,
+    78,
+    89,
+    94,
+    943
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-021",
+   "title": "Safe deserialisation",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Untrusted data is never deserialised with formats that can execute code (pickle, yaml.load, Java native serialisation, BinaryFormatter, PHP unserialize).",
+   "verify": "Search for unsafe deserialisation APIs and trace whether input can be attacker-controlled.",
+   "fix": "Use JSON or yaml.safe_load, or sign and verify serialised payloads.",
+   "mappings": {
+    "owasp-asvs": [
+     "V1.5"
+    ],
+    "owasp-top10": [
+     "A08:2025"
+    ],
+    "cis-controls": [
+     "16"
+    ],
+    "pci-dss": [
+     "Req.6.2"
+    ],
+    "iso27001": [
+     "A.8.28"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "unsafe_deserialisation"
+   ],
+   "cwes": [
+    502
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-022",
+   "title": "Input validation and output encoding at trust boundaries",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "agent",
+   "requirement": "Input is validated against an allow-list schema at every trust boundary, and output is encoded for its context.",
+   "verify": "Review API handlers for schema validation and templates for auto-escaping.",
+   "fix": "Validate with a schema library at the edge and keep template auto-escaping on.",
+   "mappings": {
+    "owasp-asvs": [
+     "V1.1",
+     "V2.2"
+    ],
+    "owasp-top10": [
+     "A05:2025"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.6.2"
+    ],
+    "iso27001": [
+     "A.8.28"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [
+    20,
+    79,
+    116
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-023",
+   "title": "Security headers and restrictive CORS",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Browser-facing apps set CSP, HSTS, X-Content-Type-Options and frame protections. CORS allows only named origins.",
+   "verify": "Look for wildcard CORS origins and for header middleware (helmet, Talisman, response headers policies).",
+   "fix": "Restrict CORS to an explicit origin list and add a security-headers middleware or CloudFront response headers policy.",
+   "mappings": {
+    "owasp-asvs": [
+     "V3.4",
+     "V3.5"
+    ],
+    "owasp-top10": [
+     "A02:2025"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.6.4"
+    ],
+    "iso27001": [
+     "A.8.26"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "cors_wildcard"
+   ],
+   "cwes": [
+    942,
+    1021,
+    693
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-024",
+   "title": "No debug mode or verbose errors in production",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Debug modes, stack traces and framework error pages are off in production builds and images.",
+   "verify": "Search for debug flags and development environment settings baked into images.",
+   "fix": "Drive debug settings from environment configuration that defaults to off and return generic error responses.",
+   "mappings": {
+    "owasp-asvs": [
+     "V13.4",
+     "V16.5"
+    ],
+    "owasp-top10": [
+     "A02:2025"
+    ],
+    "cis-controls": [
+     "4"
+    ],
+    "pci-dss": [
+     "Req.2.2"
+    ],
+    "iso27001": [
+     "A.8.9"
+    ],
+    "cyber-essentials": [
+     "CE-SC"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "debug_enabled"
+   ],
+   "cwes": [
+    489,
+    209,
+    215
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-025",
+   "title": "Exceptions handled explicitly and failing closed",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Errors are caught narrowly, logged, and leave the system in a safe state. No swallowed exceptions; security decisions fail closed.",
+   "verify": "Search for empty catch blocks and bare except: pass.",
+   "fix": "Catch specific exceptions, log with context, and return a safe failure. Fail closed on authorisation and validation errors.",
+   "mappings": {
+    "owasp-asvs": [
+     "V16.5",
+     "V15.3"
+    ],
+    "owasp-top10": [
+     "A10:2025"
+    ],
+    "iso27001": [
+     "A.8.28"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "swallowed_exceptions"
+   ],
+   "cwes": [
+    390,
+    391,
+    703,
+    754,
+    755
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-026",
+   "title": "WAF and rate limiting on public entry points",
+   "severity": "medium",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Internet-facing load balancers, APIs and CDNs sit behind a WAF with managed rules and rate-based rules. APIs throttle per client.",
+   "verify": "Find public entry points in IaC and check for a WAF association and throttling.",
+   "fix": "Associate an AWS WAF web ACL (managed core rule set plus rate-based rule) and set API Gateway usage plans or throttling.",
+   "mappings": {
+    "owasp-asvs": [
+     "V2.4"
+    ],
+    "owasp-top10": [
+     "A06:2025"
+    ],
+    "cis-controls": [
+     "13"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "pci-dss": [
+     "Req.6.4"
+    ],
+    "ncsc-caf": [
+     "B4"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "waf_missing"
+   ],
+   "cwes": [
+    770,
+    799
+   ],
+   "keywords": [
+    "waf",
+    "rate limit",
+    "throttl",
+    "ddos",
+    "shield"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-027",
+   "title": "Current threat model",
+   "severity": "medium",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "A threat model (e.g. STRIDE) exists for the system, names trust boundaries and abuse cases, and has been reviewed since the last significant change.",
+   "verify": "Look for a threat model document and check it names data flows, trust boundaries, threats and mitigations.",
+   "fix": "Run a threat-modelling session, record it next to the design, and review it on every significant change.",
+   "mappings": {
+    "owasp-asvs": [
+     "V15.1"
+    ],
+    "owasp-top10": [
+     "A06:2025"
+    ],
+    "cis-controls": [
+     "16"
+    ],
+    "ncsc-caf": [
+     "B4.a",
+     "A2.b"
+    ],
+    "nist-csf": [
+     "ID.RA"
+    ],
+    "pci-dss": [
+     "Req.6.2"
+    ],
+    "iso27001": [
+     "A.8.25",
+     "A.8.27"
+    ],
+    "dora": [
+     "Art.8"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "threat model",
+    "stride",
+    "trust boundar",
+    "attack tree",
+    "abuse case"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-030",
+   "title": "No unrestricted inbound network access",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Security groups and NACLs do not allow 0.0.0.0/0 or ::/0 ingress except HTTP/HTTPS on public load balancers. Never SSH, RDP or database ports.",
+   "verify": "Check security group ingress rules for open CIDRs.",
+   "fix": "Restrict ingress to known CIDRs or security groups, and use SSM Session Manager instead of SSH/RDP.",
+   "mappings": {
+    "cis-controls": [
+     "12",
+     "13"
+    ],
+    "cis-aws": [
+     "Networking"
+    ],
+    "ncsc-caf": [
+     "B4.b"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "pci-dss": [
+     "Req.1.3"
+    ],
+    "iso27001": [
+     "A.8.20",
+     "A.8.22"
+    ],
+    "cyber-essentials": [
+     "CE-FW"
+    ],
+    "owasp-top10": [
+     "A01:2025",
+     "A02:2025"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "sg_open_ingress"
+   ],
+   "cwes": [
+    284
+   ],
+   "keywords": [
+    "security group",
+    "firewall",
+    "ingress",
+    "internet-facing",
+    "public"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-031",
+   "title": "No publicly accessible data stores",
+   "severity": "critical",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Buckets, databases and snapshots are never public. Bucket policies have no unconditioned Principal \"*\".",
+   "verify": "Check bucket ACLs, public access blocks, bucket policies and database publicly_accessible flags.",
+   "fix": "Enable S3 Block Public Access at account and bucket level, remove public ACLs, set publicly_accessible = false, and serve content through CloudFront with OAC.",
+   "mappings": {
+    "owasp-top10": [
+     "A01:2025"
+    ],
+    "cis-controls": [
+     "3",
+     "12"
+    ],
+    "cis-aws": [
+     "Storage"
+    ],
+    "ncsc-caf": [
+     "B3.c"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "pci-dss": [
+     "Req.1.4"
+    ],
+    "iso27001": [
+     "A.8.3",
+     "A.8.20"
+    ],
+    "uk-gdpr": [
+     "Art.32"
+    ],
+    "cyber-essentials": [
+     "CE-SC"
+    ],
+    "pra-outsourcing": [
+     "SS2/21:DataSecurity"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "public_storage",
+    "public_db"
+   ],
+   "cwes": [
+    200,
+    284,
+    732
+   ],
+   "keywords": [
+    "public",
+    "private subnet",
+    "private link",
+    "privatelink",
+    "vpc endpoint"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-032",
+   "title": "Network segmentation and environment separation",
+   "severity": "medium",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "Workloads run in private subnets, data stores are isolated, and production is separated from non-production (separate accounts).",
+   "verify": "Review VPC and subnet design and account structure.",
+   "fix": "Place compute and data in private subnets with VPC endpoints, and separate prod and non-prod into distinct accounts.",
+   "mappings": {
+    "cis-controls": [
+     "12"
+    ],
+    "ncsc-caf": [
+     "B4"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "pci-dss": [
+     "Req.1"
+    ],
+    "iso27001": [
+     "A.8.22",
+     "A.8.31"
+    ],
+    "cyber-essentials": [
+     "CE-FW"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [],
+   "keywords": [
+    "private subnet",
+    "segmentation",
+    "separate account",
+    "landing zone",
+    "control tower"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-033",
+   "title": "Hardened containers",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Containers run as a non-root user from pinned, minimal, supported base images.",
+   "verify": "Check Dockerfiles for USER and base image tags.",
+   "fix": "Add a non-root USER, pin base images by digest or version, and use minimal or distroless images.",
+   "mappings": {
+    "cis-controls": [
+     "4"
+    ],
+    "ncsc-caf": [
+     "B4.b"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.2.2"
+    ],
+    "iso27001": [
+     "A.8.9"
+    ],
+    "cyber-essentials": [
+     "CE-SC"
+    ],
+    "owasp-top10": [
+     "A02:2025"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "dockerfile_root",
+    "image_unpinned"
+   ],
+   "cwes": [
+    250
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SEC-034",
+   "title": "Hardened baseline configuration as code",
+   "severity": "low",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "Services start from a documented secure baseline (account guardrails, SCPs, Config rules) enforced as code.",
+   "verify": "Look for SCPs, AWS Config conformance packs or Security Hub standards in IaC or docs.",
+   "fix": "Adopt an organisation baseline with SCPs and Config or Security Hub standards deployed by IaC.",
+   "mappings": {
+    "cis-controls": [
+     "4.1"
+    ],
+    "ncsc-caf": [
+     "B4.b"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.2.2"
+    ],
+    "iso27001": [
+     "A.8.9"
+    ],
+    "cyber-essentials": [
+     "CE-SC"
+    ],
+    "cis-aws": [
+     "Monitoring"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [],
+   "keywords": [
+    "service control polic",
+    "scp",
+    "aws config",
+    "security hub",
+    "conformance pack",
+    "guardrail"
+   ],
+   "design": true,
+   "category": "SEC"
+  },
+  {
+   "id": "NM-SUP-001",
+   "title": "Dependency lockfiles committed",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Every package manifest has a committed lockfile, so builds are reproducible.",
+   "verify": "Check each manifest directory for its lockfile.",
+   "fix": "Commit the lockfile and use frozen installs in CI (npm ci, pip install --require-hashes, uv sync --frozen).",
+   "mappings": {
+    "owasp-top10": [
+     "A03:2025"
+    ],
+    "owasp-asvs": [
+     "V15.2"
+    ],
+    "cis-controls": [
+     "16.4"
+    ],
+    "nist-csf": [
+     "GV.SC"
+    ],
+    "pci-dss": [
+     "Req.6.3"
+    ],
+    "iso27001": [
+     "A.5.21"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "lockfile_missing"
+   ],
+   "cwes": [
+    1104,
+    1357
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SUP"
+  },
+  {
+   "id": "NM-SUP-002",
+   "title": "Automated dependency and image vulnerability scanning",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Dependencies and images are scanned for known vulnerabilities on every change and on a schedule, with a patching SLA.",
+   "verify": "Look for Dependabot, Renovate, Trivy, Grype, OSV-Scanner, Snyk, npm audit or pip-audit in repo config and pipelines.",
+   "fix": "Enable Dependabot or Renovate and add a scanner step (e.g. Trivy or OSV-Scanner) that fails on critical findings.",
+   "mappings": {
+    "owasp-top10": [
+     "A03:2025"
+    ],
+    "owasp-asvs": [
+     "V15.2"
+    ],
+    "cis-controls": [
+     "7",
+     "16"
+    ],
+    "nist-csf": [
+     "ID.RA"
+    ],
+    "pci-dss": [
+     "Req.6.3",
+     "Req.11.3"
+    ],
+    "iso27001": [
+     "A.8.8"
+    ],
+    "cyber-essentials": [
+     "CE-SUM"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "dep_scanning"
+   ],
+   "cwes": [
+    1395
+   ],
+   "keywords": [
+    "vulnerability",
+    "patch",
+    "scan"
+   ],
+   "design": true,
+   "category": "SUP"
+  },
+  {
+   "id": "NM-SUP-003",
+   "title": "SBOM produced for releases",
+   "severity": "low",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Each release produces a software bill of materials (CycloneDX or SPDX).",
+   "verify": "Look for SBOM generation (syft, cyclonedx, spdx) in pipelines.",
+   "fix": "Generate a CycloneDX SBOM in the release pipeline and store it with the artefact.",
+   "mappings": {
+    "owasp-top10": [
+     "A03:2025"
+    ],
+    "cis-controls": [
+     "16.4"
+    ],
+    "nist-csf": [
+     "GV.SC"
+    ],
+    "pci-dss": [
+     "Req.6.3"
+    ],
+    "iso27001": [
+     "A.5.21"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "sbom"
+   ],
+   "cwes": [],
+   "keywords": [],
+   "design": false,
+   "category": "SUP"
+  },
+  {
+   "id": "NM-SUP-004",
+   "title": "Material third parties registered with exit plans",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Cloud and other material third-party services are assessed for materiality, recorded in the outsourcing/third-party register, and have tested exit and substitution plans.",
+   "verify": "Look for a third-party register entry, materiality assessment and exit plan covering the cloud provider and key SaaS.",
+   "fix": "Record the arrangement in the register, document stressed and non-stressed exit options with timelines, and test them.",
+   "mappings": {
+    "pra-outsourcing": [
+     "SS2/21:Materiality",
+     "SS2/21:Register",
+     "SS2/21:ExitPlanning"
+    ],
+    "fca-sysc": [
+     "SYSC 8",
+     "PS26/2"
+    ],
+    "dora": [
+     "Art.28",
+     "Art.30"
+    ],
+    "iso27001": [
+     "A.5.19",
+     "A.5.23"
+    ],
+    "nist-csf": [
+     "GV.SC"
+    ],
+    "ncsc-caf": [
+     "A4"
+    ],
+    "uk-gdpr": [
+     "Art.28"
+    ],
+    "cis-controls": [
+     "15"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "exit plan",
+    "exit strategy",
+    "substitutab",
+    "third-party register",
+    "outsourcing register",
+    "material third",
+    "materiality"
+   ],
+   "design": true,
+   "category": "SUP"
+  },
+  {
+   "id": "NM-SUP-005",
+   "title": "Pipeline integrity",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto+agent",
+   "requirement": "CI/CD uses pinned (SHA) third-party actions, least-privilege tokens, protected branches and reviewed changes. No pull_request_target with untrusted checkout.",
+   "verify": "Check workflow files for unpinned actions, broad permissions and dangerous triggers.",
+   "fix": "Pin actions to full commit SHAs, set permissions: read-all by default, require reviews via branch protection, and use OIDC for cloud credentials.",
+   "mappings": {
+    "owasp-top10": [
+     "A08:2025"
+    ],
+    "owasp-asvs": [
+     "V15.2"
+    ],
+    "cis-controls": [
+     "16"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.6.5"
+    ],
+    "iso27001": [
+     "A.8.32",
+     "A.8.4"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "unpinned_actions"
+   ],
+   "cwes": [
+    494,
+    829
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "SUP"
+  },
+  {
+   "id": "NM-OBS-001",
+   "title": "Central, tamper-protected audit logging",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "API activity and security events are logged centrally (CloudTrail organisation trail, application audit events), with log file validation and restricted, immutable storage.",
+   "verify": "Look for CloudTrail and audit log configuration. It may be managed at organisation level, so confirm.",
+   "fix": "Enable an organisation CloudTrail with log file validation into a locked-down log archive account with Object Lock.",
+   "mappings": {
+    "owasp-asvs": [
+     "V16.3",
+     "V16.4"
+    ],
+    "owasp-top10": [
+     "A09:2025"
+    ],
+    "cis-controls": [
+     "8.2",
+     "8.9"
+    ],
+    "cis-aws": [
+     "Logging"
+    ],
+    "ncsc-caf": [
+     "C1"
+    ],
+    "nist-csf": [
+     "DE.CM"
+    ],
+    "pci-dss": [
+     "Req.10.2"
+    ],
+    "iso27001": [
+     "A.8.15"
+    ],
+    "dora": [
+     "Art.10"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "audit_trail"
+   ],
+   "cwes": [
+    778,
+    223
+   ],
+   "keywords": [
+    "cloudtrail",
+    "audit log",
+    "audit trail"
+   ],
+   "design": true,
+   "category": "OBS"
+  },
+  {
+   "id": "NM-OBS-002",
+   "title": "No secrets or personal data in logs",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Logs exclude credentials, tokens, card data and unnecessary personal data, or mask them.",
+   "verify": "Search logging calls for sensitive field names.",
+   "fix": "Remove or mask sensitive fields with a logging filter and add a test that fails if they appear.",
+   "mappings": {
+    "owasp-asvs": [
+     "V16.2",
+     "V14.2"
+    ],
+    "owasp-top10": [
+     "A09:2025"
+    ],
+    "uk-gdpr": [
+     "Art.5(1)(c)",
+     "Art.32"
+    ],
+    "iso27001": [
+     "A.8.11",
+     "A.8.15"
+    ],
+    "pci-dss": [
+     "Req.3.3"
+    ],
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "pii_in_logs"
+   ],
+   "cwes": [
+    532,
+    359
+   ],
+   "keywords": [
+    "mask",
+    "redact",
+    "personal data in logs"
+   ],
+   "design": true,
+   "category": "OBS"
+  },
+  {
+   "id": "NM-OBS-003",
+   "title": "Actionable alerting with owners",
+   "severity": "medium",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Security and availability signals raise alerts routed to a named owner, not just logs.",
+   "verify": "Look for alarm resources and alert routing (CloudWatch alarms, EventBridge rules, GuardDuty findings to on-call).",
+   "fix": "Define alarms on SLO burn, errors, saturation and security findings, and route them to on-call.",
+   "mappings": {
+    "owasp-top10": [
+     "A09:2025"
+    ],
+    "cis-controls": [
+     "8"
+    ],
+    "cis-aws": [
+     "Monitoring"
+    ],
+    "ncsc-caf": [
+     "C1",
+     "C2"
+    ],
+    "nist-csf": [
+     "DE.AE",
+     "DE.CM"
+    ],
+    "pci-dss": [
+     "Req.10.4"
+    ],
+    "iso27001": [
+     "A.8.16"
+    ],
+    "dora": [
+     "Art.10"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "alarms"
+   ],
+   "cwes": [
+    778
+   ],
+   "keywords": [
+    "alert",
+    "alarm",
+    "on-call",
+    "pager"
+   ],
+   "design": true,
+   "category": "OBS"
+  },
+  {
+   "id": "NM-OBS-004",
+   "title": "Metrics, traces and structured logs per service",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Each service emits structured logs, metrics and distributed traces with correlation IDs (OpenTelemetry or X-Ray).",
+   "verify": "Look for OpenTelemetry, X-Ray, Powertools or equivalent instrumentation.",
+   "fix": "Adopt OpenTelemetry (or Powertools for Lambda) with trace context propagation and structured JSON logs.",
+   "mappings": {
+    "nist-csf": [
+     "DE.CM"
+    ],
+    "iso27001": [
+     "A.8.16"
+    ],
+    "ncsc-caf": [
+     "C1"
+    ],
+    "pra-opres": [
+     "SS1/21:Mapping"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "telemetry"
+   ],
+   "cwes": [],
+   "keywords": [
+    "tracing",
+    "opentelemetry",
+    "x-ray",
+    "metrics"
+   ],
+   "design": true,
+   "category": "OBS"
+  },
+  {
+   "id": "NM-OBS-005",
+   "title": "Defined log retention",
+   "severity": "medium",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "auto",
+   "requirement": "Log groups have explicit retention aligned to legal and regulatory minimums (e.g. at least 12 months for PCI audit logs) and data-protection maximums.",
+   "verify": "Check log group resources for a retention setting.",
+   "fix": "Set retention_in_days on every log group and archive long-term audit logs to an immutable store.",
+   "mappings": {
+    "pci-dss": [
+     "Req.10.5"
+    ],
+    "iso27001": [
+     "A.8.15"
+    ],
+    "uk-gdpr": [
+     "Art.5(1)(e)"
+    ],
+    "cis-controls": [
+     "8.10"
+    ],
+    "ncsc-caf": [
+     "C1"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "log_retention"
+   ],
+   "cwes": [],
+   "keywords": [
+    "retain",
+    "retention",
+    "retained"
+   ],
+   "design": true,
+   "category": "OBS"
+  },
+  {
+   "id": "NM-RES-001",
+   "title": "Important business services and impact tolerances",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "The system is mapped to the important business services it supports, each with a set impact tolerance (maximum tolerable disruption).",
+   "verify": "Look for named important business services, impact tolerances and the mapping of this system's people, processes, technology and third parties.",
+   "fix": "Identify the important business services this system supports, record the impact tolerance, and add the system to the resilience mapping.",
+   "mappings": {
+    "pra-opres": [
+     "SS1/21:IBS",
+     "SS1/21:ImpactTolerance",
+     "SS1/21:Mapping"
+    ],
+    "fca-sysc": [
+     "SYSC 15A"
+    ],
+    "dora": [
+     "Art.8"
+    ],
+    "ncsc-caf": [
+     "A3",
+     "B5"
+    ],
+    "nist-csf": [
+     "GV.OC",
+     "ID.AM"
+    ],
+    "iso27001": [
+     "A.5.30"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "important business service",
+    "impact tolerance",
+    "ibs",
+    "maximum tolerable",
+    "tolerance"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-002",
+   "title": "RTO and RPO defined and consistent with tolerances",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Recovery time and recovery point objectives are stated per component, and they fit inside the impact tolerance.",
+   "verify": "Look for RTO/RPO values and compare them with the impact tolerance and the architecture's actual recovery capability.",
+   "fix": "State RTO and RPO per component and design backups and failover to meet them.",
+   "mappings": {
+    "pra-opres": [
+     "SS1/21:ImpactTolerance"
+    ],
+    "fca-sysc": [
+     "SYSC 15A"
+    ],
+    "dora": [
+     "Art.11",
+     "Art.12"
+    ],
+    "iso27001": [
+     "A.5.30",
+     "A.8.13"
+    ],
+    "nist-csf": [
+     "RC.RP"
+    ],
+    "ncsc-caf": [
+     "B5",
+     "D1"
+    ],
+    "cis-controls": [
+     "11"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "rto",
+    "rpo",
+    "recovery time objective",
+    "recovery point objective"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-003",
+   "title": "Multi-AZ for stateful and critical components",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Databases, caches and critical services span at least two availability zones with automatic failover.",
+   "verify": "Check database multi_az, cache automatic failover and service subnet spread.",
+   "fix": "Enable Multi-AZ or a multi-AZ cluster, automatic failover for caches, and spread tasks across AZs.",
+   "mappings": {
+    "ncsc-caf": [
+     "B5"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "iso27001": [
+     "A.8.14"
+    ],
+    "dora": [
+     "Art.9",
+     "Art.11"
+    ],
+    "pra-opres": [
+     "SS1/21:ImpactTolerance"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "single_az"
+   ],
+   "cwes": [],
+   "keywords": [
+    "multi-az",
+    "single az",
+    "single-az",
+    "availability zone",
+    "az"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-004",
+   "title": "Automated, isolated backups with point-in-time recovery",
+   "severity": "high",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Data stores have automated backups with defined retention, point-in-time recovery, and a copy isolated from production (separate account or immutable vault).",
+   "verify": "Check backup retention, PITR, AWS Backup plans and vault lock.",
+   "fix": "Use AWS Backup with cross-account copies and Vault Lock, and enable PITR on DynamoDB and RDS.",
+   "mappings": {
+    "cis-controls": [
+     "11.2",
+     "11.4"
+    ],
+    "ncsc-caf": [
+     "B5"
+    ],
+    "nist-csf": [
+     "RC.RP",
+     "PR.DS"
+    ],
+    "iso27001": [
+     "A.8.13"
+    ],
+    "dora": [
+     "Art.12"
+    ],
+    "uk-gdpr": [
+     "Art.32"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "backups"
+   ],
+   "cwes": [],
+   "keywords": [
+    "backup",
+    "pitr",
+    "point-in-time",
+    "snapshot"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-005",
+   "title": "Restore, DR and severe-but-plausible scenario testing",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Restores and failover are tested on a schedule, and scenario tests show the service stays within impact tolerance.",
+   "verify": "Look for restore test records, game days, DR test results and scenario testing.",
+   "fix": "Schedule restore tests and game days (e.g. AWS FIS AZ-failure scenarios) and record results against the tolerance.",
+   "mappings": {
+    "pra-opres": [
+     "SS1/21:ScenarioTesting",
+     "SS1/21:SelfAssessment"
+    ],
+    "fca-sysc": [
+     "SYSC 15A"
+    ],
+    "dora": [
+     "Art.11",
+     "Art.24",
+     "Art.25"
+    ],
+    "ncsc-caf": [
+     "D1"
+    ],
+    "nist-csf": [
+     "RC.RP"
+    ],
+    "iso27001": [
+     "A.5.30"
+    ],
+    "cis-controls": [
+     "11.5"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "restore test",
+    "dr test",
+    "disaster recovery test",
+    "game day",
+    "gameday",
+    "scenario test",
+    "chaos",
+    "fault injection",
+    "failover test"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-006",
+   "title": "Timeouts, retries and circuit breaking",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Every outbound call has a timeout, bounded retries with jitter, and degrades gracefully when a dependency fails.",
+   "verify": "Search HTTP clients for missing timeouts.",
+   "fix": "Set explicit connect/read timeouts, use exponential backoff with jitter, and add circuit breakers or fallbacks for critical dependencies.",
+   "mappings": {
+    "owasp-top10": [
+     "A10:2025"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "iso25010": [
+     "Reliability"
+    ],
+    "dora": [
+     "Art.9"
+    ]
+   },
+   "detectors": [
+    "http_no_timeout"
+   ],
+   "cwes": [
+    400,
+    1088
+   ],
+   "keywords": [
+    "timeout",
+    "retry",
+    "circuit breaker",
+    "backoff",
+    "fallback"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-007",
+   "title": "Deletion protection on critical data",
+   "severity": "medium",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Critical databases and tables have deletion protection, and stacks retain stateful resources on delete.",
+   "verify": "Check deletion_protection and DeletionPolicy settings.",
+   "fix": "Set deletion_protection = true and DeletionPolicy: Retain/Snapshot on stateful resources.",
+   "mappings": {
+    "nist-csf": [
+     "PR.DS"
+    ],
+    "iso27001": [
+     "A.8.13"
+    ],
+    "cis-controls": [
+     "11"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "deletion_protection"
+   ],
+   "cwes": [],
+   "keywords": [
+    "deletion protection"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-RES-008",
+   "title": "Region and concentration risk assessed",
+   "severity": "medium",
+   "applies": [
+    "docs",
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Dependence on a single region, on global control planes (e.g. us-east-1) and on a single provider is assessed, with a documented response.",
+   "verify": "Check for multi-region or region-failure analysis and concentration risk assessment.",
+   "fix": "Document region-failure behaviour, remove avoidable us-east-1 dependencies, and record concentration risk with mitigations.",
+   "mappings": {
+    "pra-outsourcing": [
+     "SS2/21:BusinessContinuity",
+     "SS2/21:ConcentrationRisk"
+    ],
+    "dora": [
+     "Art.29"
+    ],
+    "fca-sysc": [
+     "SYSC 8"
+    ],
+    "iso27001": [
+     "A.5.30"
+    ],
+    "ncsc-caf": [
+     "B5"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords",
+    "region_dependency"
+   ],
+   "cwes": [],
+   "keywords": [
+    "concentration risk",
+    "multi-region",
+    "region failure",
+    "regional outage",
+    "us-east-1"
+   ],
+   "design": true,
+   "category": "RES"
+  },
+  {
+   "id": "NM-PERF-001",
+   "title": "Performance targets defined",
+   "severity": "medium",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Latency percentiles, throughput, concurrency and availability targets (SLOs) are stated.",
+   "verify": "Look for SLOs, p95/p99 latency and throughput targets.",
+   "fix": "Define SLIs and SLOs per user journey and alert on error-budget burn.",
+   "mappings": {
+    "iso25010": [
+     "Performance efficiency"
+    ],
+    "iso27001": [
+     "A.8.6"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "slo",
+    "sla",
+    "p95",
+    "p99",
+    "latency",
+    "throughput",
+    "requests per second",
+    "availability target",
+    "99.9"
+   ],
+   "design": true,
+   "category": "PERF"
+  },
+  {
+   "id": "NM-PERF-002",
+   "title": "Autoscaling and capacity limits",
+   "severity": "medium",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Services scale automatically within set limits, and service quotas have been checked for peak load.",
+   "verify": "Check for autoscaling targets and policies on services.",
+   "fix": "Add Application Auto Scaling targets and policies, set max capacity, and raise quotas ahead of peaks.",
+   "mappings": {
+    "iso27001": [
+     "A.8.6"
+    ],
+    "nist-csf": [
+     "PR.IR"
+    ],
+    "ncsc-caf": [
+     "B5"
+    ],
+    "iso25010": [
+     "Performance efficiency"
+    ]
+   },
+   "detectors": [
+    "autoscaling"
+   ],
+   "cwes": [],
+   "keywords": [
+    "autoscal",
+    "scaling",
+    "capacity",
+    "tps",
+    "quota"
+   ],
+   "design": true,
+   "category": "PERF"
+  },
+  {
+   "id": "NM-PERF-003",
+   "title": "Load and performance testing",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Load tests run before release against the stated targets.",
+   "verify": "Look for k6, Locust, Gatling, JMeter or Artillery tests.",
+   "fix": "Add a load test for key journeys and run it in a pre-production stage.",
+   "mappings": {
+    "iso25010": [
+     "Performance efficiency"
+    ],
+    "iso27001": [
+     "A.8.6"
+    ]
+   },
+   "detectors": [
+    "load_tests"
+   ],
+   "cwes": [],
+   "keywords": [
+    "load test",
+    "performance test"
+   ],
+   "design": true,
+   "category": "PERF"
+  },
+  {
+   "id": "NM-PERF-004",
+   "title": "Bounded consumption",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "agent",
+   "requirement": "Request sizes, pagination, batch sizes, queue depths and any LLM token or spend are capped per client.",
+   "verify": "Review handlers for unbounded queries, missing pagination and uncapped model calls.",
+   "fix": "Enforce maximum payload and page sizes, per-client quotas, and token and budget caps on model calls.",
+   "mappings": {
+    "owasp-asvs": [
+     "V4.1"
+    ],
+    "owasp-top10": [
+     "A06:2025"
+    ],
+    "owasp-llm": [
+     "LLM10:2025"
+    ],
+    "iso25010": [
+     "Performance efficiency"
+    ]
+   },
+   "detectors": [],
+   "cwes": [
+    400,
+    770
+   ],
+   "keywords": [
+    "pagination",
+    "payload",
+    "quota",
+    "rate limit"
+   ],
+   "design": true,
+   "category": "PERF"
+  },
+  {
+   "id": "NM-OPS-001",
+   "title": "Runbooks and on-call ownership",
+   "severity": "medium",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Each service has a named owner, an on-call rota and runbooks for its likely failures.",
+   "verify": "Look for runbooks, playbooks, CODEOWNERS and on-call references.",
+   "fix": "Write runbooks for the top failure modes and link them from alerts.",
+   "mappings": {
+    "ncsc-caf": [
+     "D1"
+    ],
+    "nist-csf": [
+     "RS.MA"
+    ],
+    "iso27001": [
+     "A.5.24",
+     "A.5.26"
+    ],
+    "pci-dss": [
+     "Req.12.10"
+    ],
+    "dora": [
+     "Art.11",
+     "Art.17"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "runbook",
+    "playbook",
+    "on-call",
+    "on call",
+    "pagerduty",
+    "opsgenie",
+    "escalation"
+   ],
+   "design": true,
+   "category": "OPS"
+  },
+  {
+   "id": "NM-OPS-002",
+   "title": "Incident classification and regulatory reporting path",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Incidents are classified against regulatory thresholds, with a path to report to the PRA/FCA (new regime from 18 March 2027), the ICO (personal data breaches, 72 hours) and, where in scope, EU authorities under DORA.",
+   "verify": "Look for incident severity definitions and reporting obligations in the incident process.",
+   "fix": "Add regulatory thresholds and reporting steps (PRA/FCA operational incident report, ICO breach notification, DORA major incident) to the incident process.",
+   "mappings": {
+    "pra-opres": [
+     "SS1/26:IncidentReporting"
+    ],
+    "fca-sysc": [
+     "PS26/2"
+    ],
+    "dora": [
+     "Art.17",
+     "Art.19"
+    ],
+    "uk-gdpr": [
+     "Art.33",
+     "Art.34"
+    ],
+    "ncsc-caf": [
+     "D1"
+    ],
+    "nist-csf": [
+     "RS.CO"
+    ],
+    "iso27001": [
+     "A.5.24",
+     "A.5.26"
+    ],
+    "pci-dss": [
+     "Req.12.10"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "incident report",
+    "regulatory report",
+    "notify the fca",
+    "notify the pra",
+    "ico",
+    "72 hours",
+    "breach notification",
+    "major incident",
+    "severity"
+   ],
+   "design": true,
+   "category": "OPS"
+  },
+  {
+   "id": "NM-OPS-003",
+   "title": "Controlled change through pipelines and review",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto+agent",
+   "requirement": "All changes go through version control, peer review and an automated pipeline. Environments are separated.",
+   "verify": "Check for CI/CD configuration and code ownership.",
+   "fix": "Add a pipeline with required reviews (CODEOWNERS plus branch protection) and promotion between environments.",
+   "mappings": {
+    "iso27001": [
+     "A.8.32",
+     "A.8.31"
+    ],
+    "pci-dss": [
+     "Req.6.5"
+    ],
+    "cis-controls": [
+     "16"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "dora": [
+     "Art.9"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "ci_present",
+    "codeowners"
+   ],
+   "cwes": [],
+   "keywords": [
+    "pipeline",
+    "ci/cd",
+    "change management",
+    "deployment"
+   ],
+   "design": true,
+   "category": "OPS"
+  },
+  {
+   "id": "NM-OPS-004",
+   "title": "Infrastructure as code",
+   "severity": "low",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Infrastructure is defined as code and deployed by pipeline, with drift detection.",
+   "verify": "Look for Terraform, CloudFormation, CDK or similar.",
+   "fix": "Codify the infrastructure and enable drift detection.",
+   "mappings": {
+    "iso27001": [
+     "A.8.9"
+    ],
+    "cis-controls": [
+     "4"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "iac_present"
+   ],
+   "cwes": [],
+   "keywords": [
+    "terraform",
+    "cloudformation",
+    "cdk",
+    "infrastructure as code"
+   ],
+   "design": true,
+   "category": "OPS"
+  },
+  {
+   "id": "NM-OPS-005",
+   "title": "Vulnerability disclosure route",
+   "severity": "low",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto",
+   "requirement": "There is a published way to report vulnerabilities (SECURITY.md or security.txt).",
+   "verify": "Look for SECURITY.md or .well-known/security.txt.",
+   "fix": "Add SECURITY.md with a contact and response expectations.",
+   "mappings": {
+    "iso27001": [
+     "A.6.8"
+    ],
+    "nist-csf": [
+     "RS.MA"
+    ],
+    "iso25010": [
+     "Reliability"
+    ]
+   },
+   "detectors": [
+    "security_policy"
+   ],
+   "cwes": [],
+   "keywords": [],
+   "design": false,
+   "category": "OPS"
+  },
+  {
+   "id": "NM-MAINT-001",
+   "title": "Automated tests in CI",
+   "severity": "medium",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Automated tests exist and run on every change.",
+   "verify": "Look for test files and a test step in CI.",
+   "fix": "Add unit and integration tests and run them on every pull request.",
+   "mappings": {
+    "iso25010": [
+     "Maintainability"
+    ],
+    "iso27001": [
+     "A.8.29"
+    ]
+   },
+   "detectors": [
+    "tests_present"
+   ],
+   "cwes": [],
+   "keywords": [],
+   "design": false,
+   "category": "MAINT"
+  },
+  {
+   "id": "NM-MAINT-002",
+   "title": "SAST and secret scanning in CI",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "auto",
+   "requirement": "Static analysis and secret scanning run on every change and block on high-severity findings.",
+   "verify": "Look for CodeQL, Semgrep, Sonar, Bandit, Checkov, tfsec, gitleaks or TruffleHog in pipelines.",
+   "fix": "Add Semgrep or CodeQL plus gitleaks to CI, and IaC scanning with Checkov or Trivy config.",
+   "mappings": {
+    "cis-controls": [
+     "16.12"
+    ],
+    "nist-csf": [
+     "PR.PS"
+    ],
+    "pci-dss": [
+     "Req.6.2"
+    ],
+    "iso27001": [
+     "A.8.29",
+     "A.8.28"
+    ],
+    "owasp-asvs": [
+     "V15.1"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "sast"
+   ],
+   "cwes": [],
+   "keywords": [],
+   "design": false,
+   "category": "MAINT"
+  },
+  {
+   "id": "NM-MAINT-003",
+   "title": "Architecture decisions recorded",
+   "severity": "low",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto",
+   "requirement": "Significant design decisions are recorded (ADRs) and the design document is current.",
+   "verify": "Look for ADRs or a design document.",
+   "fix": "Start an ADR log (docs/adr) and record decisions as they are made.",
+   "mappings": {
+    "iso25010": [
+     "Maintainability"
+    ],
+    "iso27001": [
+     "A.8.27"
+    ],
+    "ncsc-caf": [
+     "B4.a"
+    ]
+   },
+   "detectors": [
+    "adr_present"
+   ],
+   "cwes": [],
+   "keywords": [],
+   "design": true,
+   "category": "MAINT"
+  },
+  {
+   "id": "NM-MAINT-004",
+   "title": "Supported runtimes only",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Languages, runtimes and base images are vendor-supported (not end-of-life).",
+   "verify": "Check Lambda runtimes, Dockerfile base images and engine versions.",
+   "fix": "Upgrade to a supported runtime (e.g. python3.12+, nodejs22.x+) and track EOL dates.",
+   "mappings": {
+    "owasp-top10": [
+     "A03:2025"
+    ],
+    "cis-controls": [
+     "2.2"
+    ],
+    "cyber-essentials": [
+     "CE-SUM"
+    ],
+    "pci-dss": [
+     "Req.6.3"
+    ],
+    "iso27001": [
+     "A.8.8"
+    ],
+    "ncsc-caf": [
+     "B4"
+    ],
+    "iso25010": [
+     "Maintainability"
+    ]
+   },
+   "detectors": [
+    "eol_runtime"
+   ],
+   "cwes": [
+    1104
+   ],
+   "keywords": [],
+   "design": false,
+   "category": "MAINT"
+  },
+  {
+   "id": "NM-PRIV-001",
+   "title": "Personal data inventory and classification",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Personal and confidential data is inventoried and classified, with where it is stored and how it flows (record of processing).",
+   "verify": "Look for data classification, a data inventory or data-flow diagram, and records of processing.",
+   "fix": "Classify each data store, tag resources with classification, and keep the record of processing current.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.30",
+     "Art.5(1)(c)"
+    ],
+    "ncsc-caf": [
+     "B3.a"
+    ],
+    "nist-csf": [
+     "ID.AM"
+    ],
+    "iso27001": [
+     "A.5.12",
+     "A.5.34"
+    ],
+    "cis-controls": [
+     "3.2"
+    ],
+    "owasp-asvs": [
+     "V14.1"
+    ],
+    "dora": [
+     "Art.8"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "data classification",
+    "personal data",
+    "pii",
+    "data inventory",
+    "record of processing",
+    "ropa",
+    "confidential",
+    "data flow"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PRIV-002",
+   "title": "Lawful basis and DPIA",
+   "severity": "high",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "The lawful basis for each processing purpose is recorded, and a DPIA exists for high-risk processing.",
+   "verify": "Look for a DPIA and lawful-basis statements.",
+   "fix": "Complete a DPIA with the DPO before go-live and record the lawful basis per purpose.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.6",
+     "Art.35"
+    ],
+    "iso27001": [
+     "A.5.34"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "dpia",
+    "data protection impact",
+    "lawful basis",
+    "legitimate interest"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PRIV-003",
+   "title": "Retention periods defined and enforced",
+   "severity": "medium",
+   "applies": [
+    "docs",
+    "iac"
+   ],
+   "method": "auto+agent",
+   "requirement": "Retention periods are defined per data set and enforced automatically (lifecycle rules, TTLs, deletion jobs).",
+   "verify": "Look for a retention schedule and lifecycle or TTL configuration.",
+   "fix": "Define retention per data set and implement S3 lifecycle rules, DynamoDB TTL or scheduled deletion.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.5(1)(e)"
+    ],
+    "iso27001": [
+     "A.8.10",
+     "A.5.33"
+    ],
+    "cis-controls": [
+     "3.4"
+    ],
+    "owasp-asvs": [
+     "V14.2"
+    ],
+    "pci-dss": [
+     "Req.3.2"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "doc_keywords",
+    "lifecycle"
+   ],
+   "cwes": [],
+   "keywords": [
+    "retention",
+    "retain for",
+    "delete after",
+    "ttl",
+    "purge"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PRIV-004",
+   "title": "Data subject rights by design",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "The system can find, export, correct and erase an individual's data across all stores and backups within statutory timescales.",
+   "verify": "Review whether subject access, rectification and erasure are implemented end to end.",
+   "fix": "Index personal data by subject, build export and erasure jobs, and document backup handling.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.15",
+     "Art.16",
+     "Art.17",
+     "Art.25"
+    ],
+    "iso27001": [
+     "A.5.34"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [],
+   "keywords": [
+    "subject access",
+    "dsar",
+    "right to erasure",
+    "erasure",
+    "data subject"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PRIV-005",
+   "title": "Data residency and international transfers",
+   "severity": "high",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Personal data stays in the UK or in jurisdictions with UK adequacy regulations, or transfers are covered by an appropriate safeguard (IDTA/Addendum) and transfer risk assessment.",
+   "verify": "Check deployment regions and any third-party processing locations.",
+   "fix": "Deploy to eu-west-2 (London) or an adequate jurisdiction, and document transfer safeguards for anything else.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.44"
+    ],
+    "iso27001": [
+     "A.5.34"
+    ],
+    "pra-outsourcing": [
+     "SS2/21:DataSecurity"
+    ],
+    "dora": [
+     "Art.28"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "region_residency"
+   ],
+   "cwes": [],
+   "keywords": [
+    "data residency",
+    "international transfer",
+    "idta",
+    "adequacy"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PRIV-006",
+   "title": "Minimisation and masking outside production",
+   "severity": "medium",
+   "applies": [
+    "code",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "Only necessary personal data is collected. Non-production environments use synthetic or masked data.",
+   "verify": "Review data models and test data sources.",
+   "fix": "Drop unneeded fields, pseudonymise where possible, and use synthetic data in non-production.",
+   "mappings": {
+    "uk-gdpr": [
+     "Art.25",
+     "Art.5(1)(c)"
+    ],
+    "iso27001": [
+     "A.8.11",
+     "A.8.33"
+    ],
+    "owasp-asvs": [
+     "V14.2"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [],
+   "cwes": [],
+   "keywords": [
+    "synthetic data",
+    "masking",
+    "pseudonym",
+    "anonymi",
+    "minimisation",
+    "minimization"
+   ],
+   "design": true,
+   "category": "PRIV"
+  },
+  {
+   "id": "NM-PAY-001",
+   "title": "Card data scoped out or protected",
+   "severity": "critical",
+   "applies": [
+    "code",
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Primary account numbers are tokenised or never touched. Sensitive authentication data (CVV, PIN, track data) is never stored. The cardholder data environment is minimised.",
+   "verify": "Search code, fixtures and logs for card numbers and CVV fields, and confirm the payment flow uses hosted fields or tokenisation.",
+   "fix": "Use the PSP's hosted fields or tokenisation so PANs never reach your systems, and remove stored SAD.",
+   "mappings": {
+    "pci-dss": [
+     "Req.3.2",
+     "Req.3.3",
+     "Req.3.5"
+    ],
+    "uk-gdpr": [
+     "Art.5(1)(c)"
+    ],
+    "iso27001": [
+     "A.8.11"
+    ],
+    "iso25010": [
+     "Security"
+    ]
+   },
+   "detectors": [
+    "pan_pattern"
+   ],
+   "cwes": [
+    311,
+    312
+   ],
+   "keywords": [
+    "card",
+    "pan",
+    "pci",
+    "tokenis",
+    "tokeniz"
+   ],
+   "design": true,
+   "category": "PAY"
+  },
+  {
+   "id": "NM-AI-001",
+   "title": "AI models inventoried and risk-tiered",
+   "severity": "medium",
+   "applies": [
+    "docs"
+   ],
+   "method": "auto+agent",
+   "requirement": "Models and AI components (including third-party LLMs) are in the model inventory with a risk tier, owner and intended use.",
+   "verify": "Look for a model inventory entry, tiering and ownership.",
+   "fix": "Register each model use in the model inventory with tier, owner, limitations and validation plan.",
+   "mappings": {
+    "pra-model-risk": [
+     "SS1/23:P1",
+     "SS1/23:P2"
+    ],
+    "iso27001": [
+     "A.5.9"
+    ],
+    "nist-csf": [
+     "ID.AM"
+    ],
+    "iso25010": [
+     "Safety"
+    ]
+   },
+   "detectors": [
+    "ai_usage",
+    "doc_keywords"
+   ],
+   "cwes": [],
+   "keywords": [
+    "model inventory",
+    "model risk",
+    "risk tier",
+    "model card",
+    "ss1/23"
+   ],
+   "design": true,
+   "category": "AI"
+  },
+  {
+   "id": "NM-AI-002",
+   "title": "Prompt injection and output handling",
+   "severity": "high",
+   "applies": [
+    "code"
+   ],
+   "method": "agent",
+   "requirement": "LLM features treat model input and output as untrusted: untrusted content is separated from instructions, and outputs are validated before use in queries, code, HTML or tool calls.",
+   "verify": "Review prompt construction, retrieval sources and how model output is consumed.",
+   "fix": "Separate system instructions from untrusted content, validate and encode outputs, and never pass raw output to interpreters.",
+   "mappings": {
+    "owasp-llm": [
+     "LLM01:2025",
+     "LLM05:2025"
+    ],
+    "owasp-top10": [
+     "A05:2025"
+    ],
+    "iso25010": [
+     "Safety"
+    ]
+   },
+   "detectors": [
+    "ai_usage"
+   ],
+   "cwes": [
+    1427,
+    74
+   ],
+   "keywords": [
+    "prompt",
+    "llm",
+    "model"
+   ],
+   "design": true,
+   "category": "AI"
+  },
+  {
+   "id": "NM-AI-003",
+   "title": "Least-privilege agents with human approval",
+   "severity": "high",
+   "applies": [
+    "code",
+    "iac",
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "AI agents hold only the permissions their task needs, use scoped short-lived credentials, and require human approval for consequential or irreversible actions.",
+   "verify": "Review the agent's tools, IAM role and approval gates.",
+   "fix": "Scope agent roles to specific actions, broker credentials at runtime, and add approval steps for payments, deletions and customer-affecting actions.",
+   "mappings": {
+    "owasp-llm": [
+     "LLM06:2025"
+    ],
+    "owasp-top10": [
+     "A01:2025"
+    ],
+    "pra-model-risk": [
+     "SS1/23:P5"
+    ],
+    "cis-controls": [
+     "6"
+    ],
+    "iso25010": [
+     "Safety"
+    ]
+   },
+   "detectors": [
+    "ai_usage"
+   ],
+   "cwes": [],
+   "keywords": [
+    "human in the loop",
+    "human-in-the-loop",
+    "approval",
+    "guardrail",
+    "agent"
+   ],
+   "design": true,
+   "category": "AI"
+  },
+  {
+   "id": "NM-AI-004",
+   "title": "Model validation and monitoring",
+   "severity": "medium",
+   "applies": [
+    "docs"
+   ],
+   "method": "agent",
+   "requirement": "Model behaviour is validated before use, proportionate to tier, and monitored in production for drift, errors and harmful output.",
+   "verify": "Look for evaluation results, independent validation and production monitoring.",
+   "fix": "Add evaluation suites, independent review for higher tiers, and production monitoring with thresholds.",
+   "mappings": {
+    "pra-model-risk": [
+     "SS1/23:P3",
+     "SS1/23:P4"
+    ],
+    "owasp-llm": [
+     "LLM09:2025"
+    ],
+    "iso25010": [
+     "Safety"
+    ]
+   },
+   "detectors": [
+    "ai_usage"
+   ],
+   "cwes": [],
+   "keywords": [
+    "evaluation",
+    "evals",
+    "validation",
+    "drift",
+    "model monitoring"
+   ],
+   "design": true,
+   "category": "AI"
+  },
+  {
+   "id": "NM-ACC-001",
+   "title": "Accessibility target and automated checks",
+   "severity": "medium",
+   "applies": [
+    "docs",
+    "code"
+   ],
+   "method": "auto+agent",
+   "requirement": "User interfaces target WCAG 2.2 AA, with automated accessibility checks in CI and periodic manual testing.",
+   "verify": "Look for an accessibility statement or target and axe, pa11y or Lighthouse checks.",
+   "fix": "Add axe-core or pa11y to CI and record a WCAG 2.2 AA target and test results.",
+   "mappings": {
+    "wcag22": [
+     "Level AA"
+    ],
+    "iso25010": [
+     "Interaction capability"
+    ]
+   },
+   "detectors": [
+    "a11y_tests"
+   ],
+   "cwes": [],
+   "keywords": [
+    "wcag",
+    "accessibility",
+    "a11y"
+   ],
+   "design": true,
+   "category": "ACC"
+  },
+  {
+   "id": "NM-COST-001",
+   "title": "Resources tagged for ownership and classification",
+   "severity": "low",
+   "applies": [
+    "iac"
+   ],
+   "method": "auto",
+   "requirement": "Resources carry owner, cost centre, environment and data-classification tags.",
+   "verify": "Check for provider default tags or tags on resources.",
+   "fix": "Set provider default_tags with owner, cost-centre, environment and data-classification.",
+   "mappings": {
+    "cis-controls": [
+     "1"
+    ],
+    "nist-csf": [
+     "ID.AM"
+    ],
+    "iso27001": [
+     "A.5.9"
+    ],
+    "iso25010": [
+     "Performance efficiency"
+    ]
+   },
+   "detectors": [
+    "tags"
+   ],
+   "cwes": [],
+   "keywords": [
+    "tag",
+    "cost centre",
+    "cost center"
+   ],
+   "design": true,
+   "category": "COST"
+  },
+  {
+   "id": "NM-COST-002",
+   "title": "Budgets and cost anomaly alerts",
+   "severity": "low",
+   "applies": [
+    "iac",
+    "docs"
+   ],
+   "method": "auto",
+   "requirement": "Budgets and cost anomaly detection alert the owning team.",
+   "verify": "Look for budget or anomaly-monitor resources.",
+   "fix": "Add AWS Budgets and Cost Anomaly Detection monitors routed to the owning team.",
+   "mappings": {
+    "iso25010": [
+     "Performance efficiency"
+    ]
+   },
+   "detectors": [
+    "budgets"
+   ],
+   "cwes": [],
+   "keywords": [
+    "budget",
+    "cost"
+   ],
+   "design": true,
+   "category": "COST"
+  }
+ ]
+}

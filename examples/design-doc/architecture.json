@@ -1,0 +1,24 @@
+{
+  "title": "Instant Payments Gateway",
+  "nodes": [
+    {"id": "customers", "label": "Customers", "type": "Mobile app users", "tier": "edge", "kind": "actor"},
+    {"id": "apigw", "label": "API Gateway", "type": "Amazon API Gateway", "tier": "edge"},
+    {"id": "idp", "label": "Bank IdP", "type": "OAuth2 identity provider", "tier": "security", "kind": "identity"},
+    {"id": "orchestrator", "label": "Payments orchestrator", "type": "ECS Fargate, eu-west-2", "tier": "compute"},
+    {"id": "fraudco", "label": "FraudCo", "type": "Third-party fraud scoring SaaS", "tier": "external", "kind": "external"},
+    {"id": "ledger", "label": "Core ledger", "type": "Aurora PostgreSQL (single AZ)", "tier": "data", "kind": "database"},
+    {"id": "confirmations", "label": "Confirmations", "type": "SNS topic", "tier": "integration", "kind": "queue"},
+    {"id": "notify", "label": "Notifications", "type": "Lambda", "tier": "compute", "kind": "function"},
+    {"id": "logs", "label": "CloudWatch Logs", "type": "30-day retention", "tier": "ops", "kind": "monitor"}
+  ],
+  "edges": [
+    {"from": "customers", "to": "apigw", "label": "Faster Payment", "kind": "sync"},
+    {"from": "customers", "to": "idp", "label": "OAuth2 login", "kind": "sync"},
+    {"from": "apigw", "to": "orchestrator", "kind": "sync"},
+    {"from": "orchestrator", "to": "fraudco", "label": "score", "kind": "sync"},
+    {"from": "orchestrator", "to": "ledger", "label": "post", "kind": "data"},
+    {"from": "orchestrator", "to": "confirmations", "label": "publish", "kind": "async"},
+    {"from": "confirmations", "to": "notify", "kind": "async"},
+    {"from": "orchestrator", "to": "logs", "kind": "data"}
+  ]
+}

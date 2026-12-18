@@ -1,0 +1,16 @@
+{
+  "title": "Payments platform",
+  "nodes": [
+    {"id": "customers", "label": "Customers", "type": "Mobile and web users", "tier": "edge", "kind": "actor"},
+    {"id": "card-scheme", "label": "Card scheme / PSP", "type": "Third-party payment processor", "tier": "integration", "kind": "actor",
+     "description": "Material third party: no exit plan on file"},
+    {"id": "code:app", "label": "Payments API", "type": "Python Flask service on ECS Fargate", "aliases": ["aws_ecs_service.payments"]}
+  ],
+  "edges": [
+    {"from": "customers", "to": "aws_lb.public", "label": "HTTPS", "kind": "sync"},
+    {"from": "aws_lb.public", "to": "code:app", "label": "forward", "kind": "sync"},
+    {"from": "code:app", "to": "aws_db_instance.ledger", "label": "SQL", "kind": "data"},
+    {"from": "code:app", "to": "card-scheme", "label": "authorise payment", "kind": "sync"},
+    {"from": "aws_lambda_function.statements", "to": "aws_s3_bucket.statements", "label": "writes PDFs", "kind": "data"}
+  ]
+}

@@ -1,0 +1,12 @@
+# Trap: this comment mentions pull_request_target and github.event.pull_request.head.sha but the trigger is pull_request.
+name: pr
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: someorg/deploy-action@0123456789abcdef0123456789abcdef01234567 # v2.1.0

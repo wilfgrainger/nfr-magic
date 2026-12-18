@@ -1,0 +1,1175 @@
+"""Deterministic detectors for NFR Magic.  nfr-magic: ignore-file
+
+Every detector takes a Context and returns a list of Hit objects. Detectors are
+heuristics: they favour clear evidence (file and line) and say how confident they are.
+Anything they cannot decide is returned as needs_review for the agent.
+Standard library only.
+"""
+import fnmatch, json, os, re
+
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", ".terraform", ".nfr-magic",
+             "vendor", "target", ".next", "coverage", ".idea", ".vscode", ".tox", ".mypy_cache", ".pytest_cache",
+             "site-packages", "bower_components", ".gradle", "Pods"}
+CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".cs", ".go", ".rb", ".php",
+            ".scala", ".rs", ".swift"}
+CONFIG_EXT = {".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".env", ".properties", ".conf", ".xml"}
+DOC_EXT = {".md", ".mdx", ".adoc", ".rst"}
+LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "Pipfile.lock",
+             "go.sum", "Gemfile.lock", "Cargo.lock", "composer.lock", "packages.lock.json", "bun.lockb", "bun.lock"}
+MAX_BYTES = 2_000_000
+
+
+class Hit(dict):
+    """status: fail | needs_review | partial | pass | na. gate=True on an na hit makes the whole check not applicable."""
+    def __init__(self, status, file=None, line=None, evidence=None, message=None, confidence="high", severity=None, gate=False):
+        super().__init__(status=status, file=file, line=line, evidence=evidence, message=message,
+                         confidence=confidence, severity=severity, gate=gate)
+
+
+def is_test_path(p):
+    q = "/" + p.replace("\\", "/").lower()
+    name = q.rsplit("/", 1)[-1]
+    return (any(s in q for s in ("/test/", "/tests/", "/__tests__/", "/spec/", "/fixtures/", "/testdata/", "/mocks/"))
+            or name.startswith("test_") or re.search(r"(_test|\.test|\.spec|_spec)\.[a-z]+$", name) is not None)
+
+
+def _is_nfr_magic_dir(p):
+    """Skip an installed copy of this tool (skill folder or package) inside a scanned repo."""
+    if os.path.isdir(os.path.join(p, "nfr_magic")) and os.path.exists(os.path.join(p, "SKILL.md")):
+        return True
+    return os.path.basename(p) == "nfr_magic" and os.path.exists(os.path.join(p, "detectors.py"))
+
+
+class Context:
+    def __init__(self, root, inputs, ignore=()):
+        self.root = os.path.abspath(root)
+        self.inputs = set(inputs)
+        self.ignore = list(ignore)
+        self._text = {}
+        self.files = []
+        for d, dirs, fs in os.walk(self.root):
+            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not _is_nfr_magic_dir(os.path.join(d, x)))
+            for f in sorted(fs):
+                rel = os.path.relpath(os.path.join(d, f), self.root).replace("\\", "/")
+                if any(fnmatch.fnmatch(rel, g) for g in self.ignore):
+                    continue
+                if rel.startswith("cdk.out/") and not f.endswith(".template.json"):
+                    continue
+                self.files.append(rel)
+        self.code = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT]
+        self.dockerfiles = [f for f in self.files if os.path.basename(f).lower().startswith("dockerfile")
+                            or f.endswith(".dockerfile") or os.path.basename(f) == "Containerfile"]
+        self.workflows = [f for f in self.files if f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml"))]
+        self.ci_files = self.workflows + [f for f in self.files if os.path.basename(f) in (
+            ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml", "buildspec.yml", "bitbucket-pipelines.yml",
+            "cloudbuild.yaml", ".travis.yml") or f.startswith(".circleci/") or f.startswith(".buildkite/")]
+        self.docs = [f for f in self.files if os.path.splitext(f)[1] in DOC_EXT
+                     or (f.endswith(".txt") and (f.startswith("docs/") or "/docs/" in f))]
+        self.tf = [f for f in self.files if f.endswith(".tf")]
+        self.cfn = [f for f in self.files if self._is_cfn(f)]
+        self.resources = []
+        for f in self.tf:
+            self.resources += parse_tf(f, self.text(f))
+        for f in self.cfn:
+            self.resources += parse_cfn(f, self.text(f))
+        self.text_files = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT | CONFIG_EXT | DOC_EXT
+                           or f.endswith((".tf", ".tfvars", ".sh", ".ps1", ".txt")) or f in self.dockerfiles
+                           or os.path.basename(f).startswith(".env")]
+
+    def text(self, rel):
+        if rel not in self._text:
+            p = os.path.join(self.root, rel)
+            try:
+                if os.path.getsize(p) > MAX_BYTES:
+                    self._text[rel] = ""
+                else:
+                    raw = open(p, "rb").read()
+                    self._text[rel] = "" if b"\0" in raw[:4096] else raw.decode("utf-8", "replace")
+            except OSError:
+                self._text[rel] = ""
+        return self._text[rel]
+
+    def _is_cfn(self, f):
+        if f.endswith(".template.json"):
+            return True
+        if not f.endswith((".yml", ".yaml", ".json", ".template")) or f.startswith(".github/"):
+            return False
+        t = self.text(f)[:20000]
+        return "AWSTemplateFormatVersion" in t or bool(re.search(r"""["']?Type["']?\s*:\s*["']?AWS::""", t))
+
+    def has_iac(self):
+        return bool(self.resources)
+
+    def res(self, *types):
+        return [r for r in self.resources if r["type"] in types]
+
+
+def line_of(text, idx):
+    return text.count("\n", 0, idx) + 1
+
+
+def grep(ctx, files, pattern, flags=re.I, skip_tests=True, per_file_limit=20):
+    rx = re.compile(pattern, flags)
+    out = []
+    for f in dict.fromkeys(files):
+        if skip_tests and is_test_path(f):
+            continue
+        t = ctx.text(f)
+        if "nfr-magic: ignore-file" in t[:600]:
+            continue
+        n, seen = 0, set()
+        for m in rx.finditer(t):
+            ln = line_of(t, m.start())
+            if ln in seen:
+                continue
+            seen.add(ln)
+            line = t.splitlines()[ln - 1] if t else ""
+            if re.search(r"nfr-magic:\s*ignore", line):
+                continue
+            out.append((f, ln, line.strip()[:200], m))
+            n += 1
+            if n >= per_file_limit:
+                break
+    return out
+
+
+# ------------------------------------------------------------------ IaC parsing
+TF_TO_CFN = {
+    "aws_s3_bucket": "AWS::S3::Bucket", "aws_db_instance": "AWS::RDS::DBInstance",
+    "aws_rds_cluster_instance": "AWS::RDS::DBInstance", "aws_rds_cluster": "AWS::RDS::DBCluster",
+    "aws_ebs_volume": "AWS::EC2::Volume", "aws_efs_file_system": "AWS::EFS::FileSystem",
+    "aws_elasticache_replication_group": "AWS::ElastiCache::ReplicationGroup",
+    "aws_opensearch_domain": "AWS::OpenSearchService::Domain", "aws_elasticsearch_domain": "AWS::OpenSearchService::Domain",
+    "aws_security_group": "AWS::EC2::SecurityGroup", "aws_security_group_rule": "AWS::EC2::SecurityGroupIngress",
+    "aws_vpc_security_group_ingress_rule": "AWS::EC2::SecurityGroupIngress",
+    "aws_lb_listener": "AWS::ElasticLoadBalancingV2::Listener", "aws_alb_listener": "AWS::ElasticLoadBalancingV2::Listener",
+    "aws_lb": "AWS::ElasticLoadBalancingV2::LoadBalancer", "aws_alb": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+    "aws_cloudfront_distribution": "AWS::CloudFront::Distribution", "aws_kms_key": "AWS::KMS::Key",
+    "aws_dynamodb_table": "AWS::DynamoDB::Table", "aws_iam_access_key": "AWS::IAM::AccessKey",
+    "aws_iam_user": "AWS::IAM::User", "aws_cloudtrail": "AWS::CloudTrail::Trail",
+    "aws_cloudwatch_log_group": "AWS::Logs::LogGroup", "aws_cloudwatch_metric_alarm": "AWS::CloudWatch::Alarm",
+    "aws_cloudwatch_composite_alarm": "AWS::CloudWatch::CompositeAlarm",
+    "aws_wafv2_web_acl_association": "AWS::WAFv2::WebACLAssociation", "aws_wafv2_web_acl": "AWS::WAFv2::WebACL",
+    "aws_api_gateway_rest_api": "AWS::ApiGateway::RestApi", "aws_apigatewayv2_api": "AWS::ApiGatewayV2::Api",
+    "aws_secretsmanager_secret": "AWS::SecretsManager::Secret",
+    "aws_secretsmanager_secret_rotation": "AWS::SecretsManager::RotationSchedule",
+    "aws_lambda_function": "AWS::Lambda::Function", "aws_ecs_service": "AWS::ECS::Service",
+    "aws_appautoscaling_target": "AWS::ApplicationAutoScaling::ScalableTarget",
+    "aws_autoscaling_group": "AWS::AutoScaling::AutoScalingGroup", "aws_backup_plan": "AWS::Backup::BackupPlan",
+    "aws_backup_vault_lock_configuration": "BW::Backup::VaultLock",
+    "aws_budgets_budget": "AWS::Budgets::Budget", "aws_ce_anomaly_monitor": "AWS::CE::AnomalyMonitor",
+    "aws_s3_bucket_public_access_block": "BW::S3::BucketPublicAccessBlock",
+    "aws_s3_account_public_access_block": "BW::S3::AccountPublicAccessBlock",
+    "aws_s3_bucket_acl": "BW::S3::BucketAcl", "aws_s3_bucket_policy": "AWS::S3::BucketPolicy",
+    "aws_s3_bucket_lifecycle_configuration": "BW::S3::Lifecycle", "aws_iam_policy": "AWS::IAM::ManagedPolicy",
+    "aws_iam_role_policy": "AWS::IAM::Policy", "aws_iam_user_policy": "AWS::IAM::Policy",
+    "aws_iam_group_policy": "AWS::IAM::Policy", "aws_iam_role": "AWS::IAM::Role",
+    "aws_iam_policy_document": "BW::IAM::PolicyDocument", "aws_xray_group": "BW::XRay",
+    "aws_flow_log": "AWS::EC2::FlowLog", "aws_guardduty_detector": "AWS::GuardDuty::Detector",
+}
+
+_TF_HEAD = re.compile(r'^\s*(resource|data)\s+"([^"]+)"\s+"([^"]+)"\s*\{', re.M)
+
+
+def _match_brace(text, start):
+    depth, i, n, in_str = 1, start, len(text), False
+    while i < n and depth:
+        c = text[i]
+        if in_str:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "#" or (c == "/" and text[i:i + 2] == "//"):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        elif c == "<" and text[i:i + 2] == "<<":
+            m = re.match(r"<<-?\s*([A-Z_]+)\s*\n", text[i:])
+            if m:
+                end = re.search(r"^\s*%s\s*$" % m.group(1), text[i + m.end():], re.M)
+                i = i + m.end() + (end.end() if end else 0)
+                continue
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return i
+
+
+def parse_tf(f, text):
+    out = []
+    for m in _TF_HEAD.finditer(text):
+        end = _match_brace(text, m.end())
+        body = text[m.end():end - 1]
+        out.append({"kind": "tf", "block": m.group(1), "tftype": m.group(2),
+                    "type": TF_TO_CFN.get(m.group(2), m.group(2)), "name": m.group(3), "file": f,
+                    "line": line_of(text, m.start()), "end": line_of(text, end), "props": None, "text": body})
+    return out
+
+
+def tf_attr(body, name):
+    m = re.search(r'^\s*%s\s*=\s*(.+?)\s*$' % re.escape(name), body, re.M)
+    if not m:
+        return None
+    v = m.group(1).strip().rstrip(",")
+    return v.strip('"')
+
+
+def tf_blocks(body, name):
+    out = []
+    for m in re.finditer(r'^\s*%s\s*\{' % re.escape(name), body, re.M):
+        end = _match_brace(body, m.end())
+        out.append(body[m.end():end - 1])
+    return out
+
+
+def _yaml_loader():
+    try:
+        import yaml  # optional
+    except Exception:
+        return None
+
+    class L(yaml.SafeLoader):
+        pass
+
+    def _tag(loader, suffix, node):
+        if isinstance(node, yaml.ScalarNode):
+            return {"Fn::" + suffix: loader.construct_scalar(node)}
+        if isinstance(node, yaml.SequenceNode):
+            return {"Fn::" + suffix: loader.construct_sequence(node, deep=True)}
+        return {"Fn::" + suffix: loader.construct_mapping(node, deep=True)}
+    L.add_multi_constructor("!", _tag)
+    return lambda t: yaml.load(t, Loader=L)
+
+
+_YAML = _yaml_loader()
+
+
+def parse_cfn(f, text):
+    doc = None
+    try:
+        doc = json.loads(text)
+    except Exception:
+        if _YAML:
+            try:
+                doc = _YAML(text)
+            except Exception:
+                doc = None
+    out = []
+    if isinstance(doc, dict) and isinstance(doc.get("Resources"), dict):
+        for name, r in doc["Resources"].items():
+            if not isinstance(r, dict):
+                continue
+            idx = text.find(name)
+            out.append({"kind": "cfn", "type": str(r.get("Type", "")), "name": name, "file": f,
+                        "line": line_of(text, idx) if idx >= 0 else 1, "props": r.get("Properties") or {},
+                        "deletion_policy": r.get("DeletionPolicy"), "text": json.dumps(r)})
+        return out
+    # fallback: indentation-based extraction of YAML resources (no PyYAML)
+    for m in re.finditer(r"^( {2,4})([A-Za-z0-9]+):\s*\n\1\s+Type:\s*['\"]?(AWS::[\w:]+)", text, re.M):
+        ind = len(m.group(1))
+        rest = text[m.end():]
+        stop = re.search(r"^ {0,%d}\S" % ind, rest, re.M)
+        block = rest[:stop.start()] if stop else rest
+        out.append({"kind": "cfn", "type": m.group(3), "name": m.group(2), "file": f,
+                    "line": line_of(text, m.start()), "props": None, "deletion_policy": None,
+                    "text": block})
+    return out
+
+
+def prop(r, *path):
+    """Return a CFN property by path, or None. For Terraform returns None."""
+    v = r.get("props")
+    if v is None:
+        return None
+    for p in path:
+        if isinstance(v, dict) and p in v:
+            v = v[p]
+        else:
+            return None
+    return v
+
+
+def truthy(v):
+    return v is True or (isinstance(v, str) and v.strip().strip('"').lower() == "true")
+
+
+def falsy_or_missing(v):
+    return v is None or v is False or (isinstance(v, str) and v.strip().strip('"').lower() == "false")
+
+
+def cfn_text_attr(r, key):
+    """Fallback for YAML parsed without PyYAML."""
+    m = re.search(r"^\s*%s:\s*['\"]?([^'\"\n#]+)" % re.escape(key), r["text"], re.M)
+    return m.group(1).strip() if m else None
+
+
+def attr(r, tf_name, cfn_path):
+    if r["kind"] == "tf":
+        return tf_attr(r["text"], tf_name)
+    if r["props"] is not None:
+        return prop(r, *cfn_path)
+    return cfn_text_attr(r, cfn_path[-1])
+
+
+def rh(r, status, msg, evidence=None, confidence="high", severity=None):
+    return Hit(status, r["file"], r["line"], evidence or "%s %s" % (r.get("tftype") or r["type"], r["name"]),
+               msg, confidence, severity)
+
+
+# ------------------------------------------------------------------ detectors
+def det_secrets(ctx):
+    pats = [
+        (r"\b(AKIA|ASIA)[0-9A-Z]{16}\b", "AWS access key ID", "critical", "high"),
+        (r"(?i)aws_secret_access_key\s*[=:]\s*[\"']?[A-Za-z0-9/+=]{40}", "AWS secret access key", "critical", "high"),
+        (r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----", "Private key", "critical", "high"),
+        (r"\bgh[pousr]_[A-Za-z0-9]{36,}\b", "GitHub token", "critical", "high"),
+        (r"\bxox[baprs]-[A-Za-z0-9-]{10,}", "Slack token", "critical", "high"),
+        (r"\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}", "Stripe live key", "critical", "high"),
+        (r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/\"']+:[^@\s/\"'$]{4,}@", "Credentials in connection string", "high", "medium"),
+        (r"(?i)\b[a-z0-9_]*(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)[a-z0-9_]*[\"']?\s*[:=]\s*[\"']([^\"'\s]{8,})[\"']",
+         "Credential assigned to a literal", "high", "medium"),
+    ]
+    placeholder = re.compile(r"(?i)example|changeme|change_me|dummy|placeholder|your[_-]|xxx|\*\*\*|redacted|sample|<|\$\{|\{\{|%\(|fake|test|todo|none|null|secret_name|password_here")
+    hits = []
+    files = [f for f in ctx.text_files if os.path.basename(f) not in LOCKFILES]
+    for rx, label, sev, conf in pats:
+        for f, ln, line, m in grep(ctx, files, rx, flags=0, skip_tests=False):
+            val = m.group(0)
+            if placeholder.search(val):
+                continue
+            in_test = is_test_path(f)
+            masked = val[:6] + "…" + "*" * 4
+            hits.append(Hit("fail", f, ln, masked, label + (" (test file)" if in_test else ""),
+                            "medium" if in_test else conf, "medium" if in_test else sev))
+    return hits
+
+
+def det_iam_wildcard(ctx):
+    hits = []
+    pol = [r for r in ctx.resources if r["type"] in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy", "AWS::IAM::Role",
+                                                       "BW::IAM::PolicyDocument", "AWS::S3::BucketPolicy")
+           or (r["kind"] == "tf" and "policy" in r.get("tftype", ""))]
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    star_action = re.compile(r"""(["']?Action["']?\s*[:=]\s*\[?\s*["']\*["'])|(actions\s*=\s*\[\s*"\*"\s*\])""")
+    svc_star = re.compile(r"""["']([a-z0-9-]+):\*["']""")
+    star_res = re.compile(r"""(["']?Resource["']?\s*[:=]\s*\[?\s*["']\*["'])|(resources\s*=\s*\[\s*"\*"\s*\])""")
+    for r in pol:
+        t = r["text"]
+        if star_action.search(t):
+            hits.append(rh(r, "fail", "Policy allows Action \"*\"", severity="critical" if star_res.search(t) else "high"))
+        elif svc_star.search(t) and star_res.search(t):
+            svc = svc_star.search(t).group(1)
+            hits.append(rh(r, "fail", "Service-wide wildcard %s:* on Resource \"*\"" % svc,
+                           severity="critical" if svc in ("iam", "sts", "kms", "organizations") else "high"))
+        elif re.search(r"iam:PassRole", t) and star_res.search(t):
+            hits.append(rh(r, "fail", "iam:PassRole on Resource \"*\" (privilege escalation path)", severity="high"))
+    if not hits and pol:
+        hits.append(Hit("pass", message="%d policies checked; no wildcard grants found" % len(pol)))
+    elif not pol:
+        hits.append(Hit("na", message="No IAM policies in IaC"))
+    return hits
+
+
+def det_iam_user_keys(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    ks = ctx.res("AWS::IAM::AccessKey")
+    if ks:
+        return [rh(r, "fail", "IAM user access key defined in IaC") for r in ks]
+    return [Hit("pass", message="No IAM user access keys in IaC")]
+
+
+def det_encryption_at_rest(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    rules = [
+        (("AWS::RDS::DBInstance", "AWS::RDS::DBCluster"), "storage_encrypted", ("StorageEncrypted",), None),
+        (("AWS::EC2::Volume",), "encrypted", ("Encrypted",), None),
+        (("AWS::EFS::FileSystem",), "encrypted", ("Encrypted",), None),
+        (("AWS::ElastiCache::ReplicationGroup",), "at_rest_encryption_enabled", ("AtRestEncryptionEnabled",), None),
+    ]
+    hits, seen = [], 0
+    for types, tfa, cp, _ in rules:
+        for r in ctx.res(*types):
+            if r.get("tftype") == "aws_rds_cluster_instance":
+                continue
+            # Aurora cluster instances inherit; DB instances that belong to a cluster are skipped
+            if r["kind"] == "tf" and tf_attr(r["text"], "cluster_identifier"):
+                continue
+            seen += 1
+            v = attr(r, tfa, cp)
+            if not truthy(v):
+                hits.append(rh(r, "fail", "Encryption at rest not enabled (%s)" % (tfa if r["kind"] == "tf" else cp[-1])))
+    for r in ctx.res("AWS::OpenSearchService::Domain"):
+        seen += 1
+        if r["kind"] == "tf":
+            ok = any(truthy(tf_attr(b, "enabled")) for b in tf_blocks(r["text"], "encrypt_at_rest"))
+        else:
+            ok = truthy(prop(r, "EncryptionAtRestOptions", "Enabled")) or "EncryptionAtRestOptions" in r["text"] and r["props"] is None
+        if not ok:
+            hits.append(rh(r, "fail", "OpenSearch domain without encryption at rest"))
+    if not hits:
+        hits.append(Hit("pass" if seen else "na", message="%d data stores checked" % seen))
+    return hits
+
+
+def det_tls_in_transit(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits, seen = [], 0
+    old = re.compile(r"ELBSecurityPolicy-(2015|2016-08|TLS-1-0|TLS-1-1|FS-2018|FS-1-1)|TLSv1(_2016)?\b(?!\.2)|TLSv1\.1", re.I)
+    for r in ctx.res("AWS::ElasticLoadBalancingV2::Listener"):
+        seen += 1
+        proto = attr(r, "protocol", ("Protocol",))
+        if str(proto).upper().strip('"') == "HTTP":
+            redirect = re.search(r"redirect", r["text"], re.I) and re.search(r"HTTPS", r["text"])
+            if not redirect:
+                hits.append(rh(r, "fail", "HTTP listener without redirect to HTTPS"))
+        pol = attr(r, "ssl_policy", ("SslPolicy",))
+        if pol and old.search(str(pol)):
+            hits.append(rh(r, "fail", "Outdated TLS policy %s" % pol))
+    for r in ctx.res("AWS::CloudFront::Distribution"):
+        seen += 1
+        if re.search(r"""(viewer_protocol_policy\s*=\s*"allow-all")|(ViewerProtocolPolicy["']?\s*[:=]\s*["']?allow-all)""", r["text"]):
+            hits.append(rh(r, "fail", "CloudFront allows plain HTTP (viewer_protocol_policy allow-all)"))
+        if re.search(r"""minimum_protocol_version\s*=\s*"(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)"|MinimumProtocolVersion["']?\s*[:=]\s*["']?(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)["']?\s""", r["text"]):
+            hits.append(rh(r, "fail", "CloudFront minimum protocol below TLS 1.2"))
+    for r in ctx.res("AWS::ElastiCache::ReplicationGroup"):
+        seen += 1
+        if not truthy(attr(r, "transit_encryption_enabled", ("TransitEncryptionEnabled",))):
+            hits.append(rh(r, "fail", "ElastiCache transit encryption not enabled"))
+    if not hits:
+        hits.append(Hit("pass" if seen else "na", message="%d listeners/distributions/caches checked" % seen))
+    return hits
+
+
+def det_tls_verify_disabled(ctx):
+    pats = (r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true|"
+            r"NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0|_create_unverified_context|CERT_NONE|"
+            r"ServerCertificateCustomValidationCallback\s*=.*=>\s*true|ServerCertificateValidationCallback.*=>\s*true|"
+            r"TrustAllCerts|NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER|strictSSL\s*:\s*false")
+    hits = [Hit("fail", f, ln, line, "TLS certificate verification disabled") for f, ln, line, _ in
+            grep(ctx, ctx.code + [f for f in ctx.text_files if f.endswith((".env", ".yml", ".yaml"))], pats, flags=0)]
+    return hits or [Hit("pass", message="No disabled certificate verification found")] if ctx.code else (hits or [Hit("na")])
+
+
+def det_weak_crypto(ctx):
+    if not ctx.code:
+        return [Hit("na", message="No code")]
+    hits = []
+    strong = (r"AES\.MODE_ECB|/ECB/|\"ECB\"|DES/|DESede|TripleDES|\bRC4\b|ARC4|Cipher\.getInstance\(\"DES|"
+              r"createCipheriv?\(\s*['\"](des|rc4|aes-\d+-ecb)")
+    for f, ln, line, _ in grep(ctx, ctx.code, strong):
+        hits.append(Hit("fail", f, ln, line, "Broken cipher or ECB mode", "high", "high"))
+    weak_hash = (r"hashlib\.(md5|sha1)\(|MessageDigest\.getInstance\(\s*\"(MD5|SHA-?1)\"|createHash\(\s*['\"](md5|sha1)['\"]|"
+                 r"\bmd5\(|crypto/md5|crypto/sha1|MD5\.Create\(|SHA1\.Create\(|Digest::MD5|Digest::SHA1")
+    for f, ln, line, _ in grep(ctx, ctx.code, weak_hash):
+        nonsec = re.search(r"usedforsecurity\s*=\s*False|etag|checksum|cache", line, re.I)
+        if not nonsec:
+            hits.append(Hit("needs_review", f, ln, line, "MD5/SHA-1 in use: confirm it is not security-relevant",
+                            "medium", "medium"))
+    return hits or [Hit("pass", message="No weak algorithms found")]
+
+
+def det_kms_rotation(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    ks = ctx.res("AWS::KMS::Key")
+    hits = []
+    for r in ks:
+        spec = attr(r, "customer_master_key_spec", ("KeySpec",))
+        if spec and "SYMMETRIC_DEFAULT" not in str(spec):
+            continue
+        if not truthy(attr(r, "enable_key_rotation", ("EnableKeyRotation",))):
+            hits.append(rh(r, "fail", "Customer-managed key without automatic rotation"))
+    return hits or [Hit("pass" if ks else "na", message="%d keys checked" % len(ks))]
+
+
+def det_sql_concat(ctx):
+    if not ctx.code:
+        return [Hit("na", message="No code")]
+    p = (r"(execute|executemany|raw|query|exec)\s*\(\s*f[\"'].*(select|insert|update|delete)\b|"
+         r"(execute|query|raw)\s*\(\s*[\"'][^\"']*(select|insert|update|delete)[^\"']*[\"']\s*(%|\+|\.format\()|"
+         r"(query|execute|raw)\s*\(\s*`[^`]*(select|insert|update|delete)[^`]*\$\{|"
+         r"executeQuery\s*\(\s*\"[^\"]*\"\s*\+|createQuery\s*\(\s*\"[^\"]*\"\s*\+|"
+         r"new\s+SqlCommand\s*\(\s*\$\"|new\s+SqlCommand\s*\(\s*\"[^\"]*\"\s*\+")
+    return [Hit("fail", f, ln, line, "SQL built from strings: use bound parameters", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+        or [Hit("pass", message="No string-built SQL found")]
+
+
+def det_shell_injection(ctx):
+    if not ctx.code:
+        return [Hit("na")]
+    p = (r"os\.system\s*\(|os\.popen\s*\(|subprocess\.\w+\([^)]*shell\s*=\s*True|"
+         r"child_process\.exec(Sync)?\s*\(\s*`[^`]*\$\{|\bexec(Sync)?\s*\(\s*`[^`]*\$\{|Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"]|\beval\s*\(")
+    return [Hit("fail", f, ln, line, "Shell or eval with dynamic input", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+        or [Hit("pass", message="No shell or eval injection patterns found")]
+
+
+def det_unsafe_deserialisation(ctx):
+    if not ctx.code:
+        return [Hit("na")]
+    p = (r"pickle\.loads?\(|cPickle\.loads?\(|marshal\.loads?\(|yaml\.load\((?![^)]*SafeLoader)|yaml\.unsafe_load|"
+         r"jsonpickle\.decode|BinaryFormatter|ObjectInputStream\s*\(|\bunserialize\s*\(|XMLDecoder|"
+         r"TypeNameHandling\.(All|Auto|Objects)")
+    return [Hit("fail", f, ln, line, "Unsafe deserialisation API", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+        or [Hit("pass", message="No unsafe deserialisation found")]
+
+
+def det_cors_wildcard(ctx):
+    p = (r"Access-Control-Allow-Origin[\"']?\s*[:,]\s*[\"']\*|allow_origins\s*=\s*\[\s*[\"']\*|origin\s*:\s*[\"']\*[\"']|"
+         r"CORS_ORIGIN_ALLOW_ALL\s*=\s*True|CORS_ALLOW_ALL_ORIGINS\s*=\s*True|AllowAnyOrigin\(\)|"
+         r"AllowOrigins[\"']?\s*:\s*\[\s*[\"']\*|allow_origins\s*=\s*\[\s*\"\*\"\s*\]|\bcors\(\s*\)")
+    files = ctx.code + ctx.tf + ctx.cfn
+    if not files:
+        return [Hit("na")]
+    hits = [Hit("fail", f, ln, line, "CORS allows any origin", "medium") for f, ln, line, _ in grep(ctx, files, p)]
+    headers = grep(ctx, ctx.code + ctx.tf + ctx.cfn, r"helmet|Talisman|Content-Security-Policy|SecurityHeaders|response_headers_policy|ResponseHeadersPolicy|Strict-Transport-Security")
+    if not hits and not headers and ctx.code:
+        hits.append(Hit("needs_review", message="No security-header middleware or response headers policy found", confidence="low"))
+    return hits or [Hit("pass", headers[0][0] if headers else None, headers[0][1] if headers else None,
+                        message="Restrictive CORS; security headers configured" if headers else "No wildcard CORS")]
+
+
+def det_debug_enabled(ctx):
+    p = (r"^\s*DEBUG\s*=\s*True|app\.run\([^)]*debug\s*=\s*True|ASPNETCORE_ENVIRONMENT=Development|"
+         r"NODE_ENV=development|FLASK_DEBUG=1|app\.UseDeveloperExceptionPage\(\)|display_errors\s*=\s*On")
+    files = ctx.code + ctx.dockerfiles + [f for f in ctx.text_files if "settings" in f.lower() or f.endswith(".env")]
+    if not files:
+        return [Hit("na")]
+    return [Hit("fail", f, ln, line, "Debug or development mode enabled", "medium")
+            for f, ln, line, _ in grep(ctx, files, p, flags=re.M)] or [Hit("pass", message="No debug flags found")]
+
+
+def det_swallowed_exceptions(ctx):
+    if not ctx.code:
+        return [Hit("na")]
+    p = (r"except(\s+[\w.,() ]+)?(\s+as\s+\w+)?\s*:\s*\n\s*pass\b|except\s*:\s*$|"
+         r"catch\s*(\([^)]*\))?\s*\{\s*\}|catch\s*\([^)]*\)\s*\{\s*//[^\n]*\n\s*\}")
+    return [Hit("fail", f, ln, line, "Exception swallowed without handling", "medium", "medium")
+            for f, ln, line, _ in grep(ctx, ctx.code, p, flags=re.M)] or [Hit("pass", message="No swallowed exceptions found")]
+
+
+def _public_entry_points(ctx):
+    out = []
+    for r in ctx.res("AWS::ElasticLoadBalancingV2::LoadBalancer"):
+        internal = attr(r, "internal", ("Scheme",))
+        if r["kind"] == "tf" and truthy(internal):
+            continue
+        if r["kind"] == "cfn" and str(internal).lower() == "internal":
+            continue
+        typ = attr(r, "load_balancer_type", ("Type",))
+        if typ and "network" in str(typ).lower():
+            continue
+        out.append(r)
+    out += ctx.res("AWS::ApiGateway::RestApi", "AWS::ApiGatewayV2::Api", "AWS::CloudFront::Distribution")
+    return out
+
+
+def det_waf_missing(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    eps = _public_entry_points(ctx)
+    if not eps:
+        return [Hit("na", message="No public entry points in IaC")]
+    assoc = ctx.res("AWS::WAFv2::WebACLAssociation")
+    hits = []
+    for r in eps:
+        named = any(r["name"] in a["text"] for a in assoc)
+        cf_acl = r["type"] == "AWS::CloudFront::Distribution" and re.search(r"web_acl_id|WebACLId", r["text"])
+        if not (named or cf_acl):
+            hits.append(rh(r, "fail", "Public entry point without a WAF web ACL", confidence="medium"))
+    return hits or [Hit("pass", message="%d public entry points have WAF" % len(eps))]
+
+
+def det_sg_open_ingress(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits, seen = [], 0
+    def ports_ok(lo, hi):
+        try:
+            lo, hi = int(lo), int(hi)
+        except (TypeError, ValueError):
+            return False
+        return lo in (80, 443) and hi in (80, 443)
+    def sev(lo, hi, proto):
+        try:
+            rng = range(int(lo), int(hi) + 1)
+        except (TypeError, ValueError):
+            return "critical"
+        if str(proto).strip('"') in ("-1", "all") or any(p in rng for p in (22, 3389, 3306, 5432, 1433, 6379, 27017, 9200)):
+            return "critical"
+        return "high"
+    for r in ctx.res("AWS::EC2::SecurityGroup", "AWS::EC2::SecurityGroupIngress"):
+        seen += 1
+        if r["kind"] == "tf":
+            blocks = tf_blocks(r["text"], "ingress") if r["type"] == "AWS::EC2::SecurityGroup" else [r["text"]]
+            if r["tftype"] == "aws_security_group_rule" and tf_attr(r["text"], "type") != "ingress":
+                continue
+            for b in blocks:
+                if re.search(r'"0\.0\.0\.0/0"|"::/0"', b):
+                    lo, hi, pr = tf_attr(b, "from_port"), tf_attr(b, "to_port"), tf_attr(b, "ip_protocol") or tf_attr(b, "protocol")
+                    if not ports_ok(lo, hi):
+                        hits.append(rh(r, "fail", "Ingress from 0.0.0.0/0 on ports %s-%s" % (lo, hi), severity=sev(lo, hi, pr)))
+        else:
+            rules = prop(r, "SecurityGroupIngress") if r["type"] == "AWS::EC2::SecurityGroup" else [r["props"]]
+            if r["props"] is None:
+                if re.search(r"CidrIp(v6)?:\s*['\"]?(0\.0\.0\.0/0|::/0)", r["text"]):
+                    hits.append(rh(r, "needs_review", "Ingress from 0.0.0.0/0: confirm ports", confidence="medium"))
+                continue
+            for rule in rules or []:
+                if isinstance(rule, dict) and rule.get("CidrIp") in ("0.0.0.0/0",) or isinstance(rule, dict) and rule.get("CidrIpv6") == "::/0":
+                    lo, hi = rule.get("FromPort"), rule.get("ToPort")
+                    if not ports_ok(lo, hi):
+                        hits.append(rh(r, "fail", "Ingress from 0.0.0.0/0 on ports %s-%s" % (lo, hi),
+                                       severity=sev(lo, hi, rule.get("IpProtocol"))))
+    return hits or [Hit("pass" if seen else "na", message="%d security groups checked" % seen)]
+
+
+def det_public_storage(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits = []
+    buckets = ctx.res("AWS::S3::Bucket")
+    pab = ctx.res("BW::S3::BucketPublicAccessBlock")
+    acct = ctx.res("BW::S3::AccountPublicAccessBlock")
+    for r in ctx.res("BW::S3::BucketAcl") + buckets:
+        acl = attr(r, "acl", ("AccessControl",))
+        if acl and re.search(r"public-read|PublicRead|AuthenticatedRead|authenticated-read", str(acl)):
+            hits.append(rh(r, "fail", "Public bucket ACL (%s)" % acl, severity="critical"))
+    for r in pab + acct:
+        if re.search(r"(block_public_acls|block_public_policy|ignore_public_acls|restrict_public_buckets)\s*=\s*false", r["text"]):
+            hits.append(rh(r, "fail", "Public access block disabled", severity="critical"))
+    for r in buckets:
+        if r["kind"] == "cfn":
+            cfg = prop(r, "PublicAccessBlockConfiguration")
+            if isinstance(cfg, dict) and not all(truthy(cfg.get(k)) for k in ("BlockPublicAcls", "BlockPublicPolicy", "IgnorePublicAcls", "RestrictPublicBuckets")):
+                hits.append(rh(r, "fail", "Bucket public access block not fully enabled", severity="critical"))
+            continue
+        covered = acct or any(("aws_s3_bucket.%s." % r["name"]) in p["text"] for p in pab)
+        if not covered:
+            hits.append(rh(r, "needs_review", "No public access block for this bucket in IaC (AWS blocks by default for new buckets; confirm account-level setting)",
+                           confidence="low", severity="medium"))
+    for r in ctx.res("AWS::S3::BucketPolicy"):
+        if re.search(r"""["']?Principal["']?\s*[:=]\s*["']\*["']|"AWS"\s*[:=]\s*"\*"|identifiers\s*=\s*\[\s*"\*"\s*\]""", r["text"]) and not re.search(r"Condition|condition\s*\{", r["text"]):
+            hits.append(rh(r, "fail", "Bucket policy grants Principal \"*\" without conditions", severity="critical"))
+    return hits or [Hit("pass" if buckets else "na", message="%d buckets checked" % len(buckets))]
+
+
+def det_public_db(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    dbs = ctx.res("AWS::RDS::DBInstance")
+    hits = [rh(r, "fail", "Database publicly accessible", severity="critical") for r in dbs
+            if truthy(attr(r, "publicly_accessible", ("PubliclyAccessible",)))]
+    return hits or [Hit("pass" if dbs else "na", message="%d DB instances checked" % len(dbs))]
+
+
+def det_dockerfile_root(ctx):
+    if not ctx.dockerfiles:
+        return [Hit("na", message="No Dockerfiles")]
+    hits = []
+    for f in ctx.dockerfiles:
+        t = ctx.text(f)
+        users = re.findall(r"^\s*USER\s+(\S+)", t, re.M | re.I)
+        if not users:
+            hits.append(Hit("fail", f, 1, None, "No USER instruction: container runs as root", "high", "medium"))
+        elif users[-1].lower() in ("root", "0", "0:0"):
+            hits.append(Hit("fail", f, line_of(t, t.rfind(users[-1])), "USER " + users[-1], "Final USER is root", "high", "medium"))
+    return hits or [Hit("pass", message="Containers run as non-root")]
+
+
+def det_image_unpinned(ctx):
+    if not ctx.dockerfiles:
+        return [Hit("na")]
+    hits = []
+    for f in ctx.dockerfiles:
+        t = ctx.text(f)
+        for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", t, re.M | re.I):
+            img = m.group(1)
+            if img.lower() == "scratch" or "$" in img:
+                continue
+            if "@sha256:" not in img and (":" not in img.split("/")[-1] or img.endswith(":latest")):
+                hits.append(Hit("fail", f, line_of(t, m.start()), "FROM " + img, "Base image not pinned (latest or no tag)", "high", "low"))
+    return hits or [Hit("pass", message="Base images pinned")]
+
+
+def det_lockfile_missing(ctx):
+    manifests = {"package.json": ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "npm-shrinkwrap.json"),
+                 "pyproject.toml": ("poetry.lock", "uv.lock", "pdm.lock", "Pipfile.lock", "requirements.txt"),
+                 "Pipfile": ("Pipfile.lock",), "go.mod": ("go.sum",), "Gemfile": ("Gemfile.lock",),
+                 "Cargo.toml": ("Cargo.lock",), "composer.json": ("composer.lock",)}
+    hits, seen = [], 0
+    fileset = set(ctx.files)
+    for f in ctx.files:
+        base, d = os.path.basename(f), os.path.dirname(f)
+        if base in manifests:
+            seen += 1
+            if base == "package.json" and '"workspaces"' not in ctx.text(f) and d and any(
+                    os.path.join(p, x).replace("\\", "/") in fileset for p in _parents(d) for x in manifests[base]):
+                continue
+            if not any(os.path.join(d, x).replace("\\", "/").lstrip("/") in fileset for x in manifests[base]):
+                if base == "Cargo.toml" and "[lib]" in ctx.text(f) and "[[bin]]" not in ctx.text(f):
+                    continue
+                hits.append(Hit("fail", f, 1, None, "%s without a committed lockfile" % base, "high", "medium"))
+        if base == "requirements.txt":
+            seen += 1
+            t = ctx.text(f)
+            unpinned = [l for l in t.splitlines() if l.strip() and not l.strip().startswith(("#", "-", "git+"))
+                        and "==" not in l and "@" not in l]
+            if unpinned:
+                hits.append(Hit("fail", f, 1, unpinned[0][:80], "%d unpinned requirements" % len(unpinned), "high", "medium"))
+    return hits or [Hit("pass" if seen else "na", message="%d manifests checked" % seen)]
+
+
+def _parents(d):
+    parts = d.split("/")
+    return ["/".join(parts[:i]) for i in range(len(parts) - 1, -1, -1)]
+
+
+def _pipeline_text(ctx):
+    files = ctx.ci_files + [f for f in ctx.files if os.path.basename(f) in (
+        "dependabot.yml", "dependabot.yaml", "renovate.json", "renovate.json5", ".renovaterc", ".renovaterc.json",
+        ".pre-commit-config.yaml", ".snyk", "Makefile", "package.json", "lefthook.yml", ".gitleaks.toml")]
+    return files, "\n".join(ctx.text(f) for f in files)
+
+
+def _presence(ctx, pattern, label_ok, label_missing, sev="medium", na_when=None, missing_status="fail"):
+    files, _ = _pipeline_text(ctx)
+    for f in files:
+        t = ctx.text(f)
+        m = re.search(pattern, t, re.I)
+        if m:
+            return [Hit("pass", f, line_of(t, m.start()), m.group(0)[:80], label_ok)]
+    if na_when is not None and na_when:
+        return [Hit("na", message="Not applicable")]
+    return [Hit(missing_status, None, None, None, label_missing, "medium", sev)]
+
+
+def det_dep_scanning(ctx):
+    if any(os.path.basename(f) in ("dependabot.yml", "dependabot.yaml") for f in ctx.files):
+        f = [f for f in ctx.files if os.path.basename(f) in ("dependabot.yml", "dependabot.yaml")][0]
+        return [Hit("pass", f, 1, None, "Dependabot configured")]
+    return _presence(ctx, r"renovate|trivy|grype|osv-scanner|snyk|npm audit|pip-audit|safety check|dependency-check|"
+                          r"govulncheck|bundler-audit|cargo audit|dependency-review-action|inspector",
+                     "Dependency scanning found", "No dependency or image vulnerability scanning found", "high")
+
+
+def det_sbom(ctx):
+    return _presence(ctx, r"syft|cyclonedx|spdx|sbom", "SBOM generation found", "No SBOM generation found", "low")
+
+
+def det_unpinned_actions(ctx):
+    if not ctx.workflows:
+        return [Hit("na", message="No GitHub Actions workflows")]
+    hits = []
+    for f in ctx.workflows:
+        t = ctx.text(f)
+        code = re.sub(r"(?m)(^|\s)#.*$", "", t)  # comments are not configuration
+        for m in re.finditer(r"^\s*-?\s*uses:\s*([\w.-]+/[\w./-]+)@([\w.-]+)", t, re.M):
+            owner = m.group(1).split("/")[0]
+            line = t.splitlines()[line_of(t, m.start()) - 1]
+            if owner in ("actions", "github") or re.fullmatch(r"[0-9a-f]{40}", m.group(2)) or re.search(r"nfr-magic:\s*ignore", line):
+                continue
+            hits.append(Hit("fail", f, line_of(t, m.start()), m.group(0).strip(),
+                            "Third-party action pinned to a tag, not a commit SHA", "high", "medium"))
+        if re.search(r"(^\s*pull_request_target\s*:|^\s*on:.*\bpull_request_target\b|^\s*-\s*pull_request_target\b)", code, re.M) \
+                and re.search(r"github\.event\.pull_request\.head\.(sha|ref)|refs/pull/", code):
+            hits.append(Hit("fail", f, 1, "pull_request_target", "pull_request_target checks out untrusted PR code", "high", "high"))
+        if not re.search(r"^\s*permissions\s*:", code, re.M):
+            hits.append(Hit("needs_review", f, 1, None, "No explicit permissions: block (token may be over-privileged)", "medium", "low"))
+    return hits or [Hit("pass", message="Workflows pinned and scoped")]
+
+
+def det_audit_trail(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    trails = ctx.res("AWS::CloudTrail::Trail")
+    if not trails:
+        return [Hit("needs_review", message="No CloudTrail in this repo: confirm an organisation trail covers these accounts", confidence="low")]
+    hits = []
+    for r in trails:
+        if not truthy(attr(r, "enable_log_file_validation", ("EnableLogFileValidation",))):
+            hits.append(rh(r, "fail", "CloudTrail log file validation not enabled", severity="medium"))
+    return hits or [rh(trails[0], "pass", "CloudTrail with log file validation")]
+
+
+def det_pii_in_logs(ctx):
+    if not ctx.code:
+        return [Hit("na")]
+    p = (r"(log(ger)?|console|logging|Log|_log|slog|zap|logrus)\.(info|debug|warn|warning|error|log|trace|fatal|"
+         r"Info|Debug|Warn|Error|Printf|Println)\s*\([^\n]*\b(password|passwd|secret|token|cvv|cvc|card_?number|"
+         r"cardNumber|pan|sort_?code|account_?number|accountNumber|nino|national_?insurance|date_?of_?birth|dob)\b")
+    return [Hit("fail", f, ln, line, "Sensitive field passed to a log call", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+        or [Hit("pass", message="No sensitive fields in log calls found")]
+
+
+def det_alarms(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    a = ctx.res("AWS::CloudWatch::Alarm", "AWS::CloudWatch::CompositeAlarm")
+    if a:
+        return [rh(a[0], "pass", "%d alarms defined" % len(a))]
+    return [Hit("needs_review", message="No alarms in IaC: confirm alerting is defined elsewhere", confidence="low")]
+
+
+def det_telemetry(ctx):
+    files = ctx.code + ctx.tf + ctx.cfn + [f for f in ctx.files if os.path.basename(f) in ("package.json", "requirements.txt", "pyproject.toml", "go.mod", "pom.xml", "build.gradle")]
+    if not files:
+        return [Hit("na")]
+    m = grep(ctx, files, r"opentelemetry|@opentelemetry|aws-xray-sdk|aws_xray|tracing_config|TracingConfig|aws-lambda-powertools|aws_lambda_powertools|datadog|newrelic|honeycomb", skip_tests=True, per_file_limit=1)
+    if m:
+        return [Hit("pass", m[0][0], m[0][1], m[0][2], "Tracing/telemetry instrumentation found")]
+    return [Hit("needs_review", message="No tracing or telemetry instrumentation found", confidence="low")]
+
+
+def det_log_retention(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    lg = ctx.res("AWS::Logs::LogGroup")
+    hits = [rh(r, "fail", "Log group without explicit retention (kept forever)", severity="low") for r in lg
+            if attr(r, "retention_in_days", ("RetentionInDays",)) in (None, "0")]
+    return hits or [Hit("pass" if lg else "na", message="%d log groups checked" % len(lg))]
+
+
+def det_single_az(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits, seen = [], 0
+    for r in ctx.res("AWS::RDS::DBInstance"):
+        if r["kind"] == "tf" and (tf_attr(r["text"], "cluster_identifier") or r.get("tftype") == "aws_rds_cluster_instance"):
+            continue
+        seen += 1
+        if not truthy(attr(r, "multi_az", ("MultiAZ",))):
+            hits.append(rh(r, "fail", "Database not Multi-AZ"))
+    for r in ctx.res("AWS::ElastiCache::ReplicationGroup"):
+        seen += 1
+        if not truthy(attr(r, "automatic_failover_enabled", ("AutomaticFailoverEnabled",))):
+            hits.append(rh(r, "fail", "Cache without automatic failover"))
+    for r in ctx.res("AWS::ECS::Service"):
+        seen += 1
+        dc = attr(r, "desired_count", ("DesiredCount",))
+        if dc is not None and str(dc).strip('"') in ("1", "0"):
+            hits.append(rh(r, "fail", "Service desired_count %s: no redundancy across AZs" % dc, severity="medium", confidence="medium"))
+    return hits or [Hit("pass" if seen else "na", message="%d stateful/critical resources checked" % seen)]
+
+
+def det_backups(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits, seen = [], 0
+    for r in ctx.res("AWS::RDS::DBInstance", "AWS::RDS::DBCluster"):
+        if r["kind"] == "tf" and r.get("tftype") == "aws_rds_cluster_instance":
+            continue
+        seen += 1
+        v = attr(r, "backup_retention_period", ("BackupRetentionPeriod",))
+        if v is not None and str(v).strip('"') == "0":
+            hits.append(rh(r, "fail", "Automated backups disabled (retention 0)"))
+    for r in ctx.res("AWS::DynamoDB::Table"):
+        seen += 1
+        if r["kind"] == "tf":
+            ok = any(truthy(tf_attr(b, "enabled")) for b in tf_blocks(r["text"], "point_in_time_recovery"))
+        else:
+            ok = truthy(prop(r, "PointInTimeRecoverySpecification", "PointInTimeRecoveryEnabled")) or (
+                r["props"] is None and "PointInTimeRecoveryEnabled: true" in r["text"])
+        if not ok:
+            hits.append(rh(r, "fail", "DynamoDB point-in-time recovery not enabled", severity="medium"))
+    plans = ctx.res("AWS::Backup::BackupPlan")
+    if seen and not plans:
+        hits.append(Hit("needs_review", message="No AWS Backup plan in IaC: confirm isolated (cross-account or vault-locked) copies exist", confidence="low"))
+    elif plans and not ctx.res("BW::Backup::VaultLock") and not re.search(r"copy_action|CopyActions", " ".join(p["text"] for p in plans)):
+        hits.append(rh(plans[0], "needs_review", "Backup plan without cross-account copy or vault lock", confidence="medium", severity="medium"))
+    return hits or [Hit("pass" if seen else "na", message="%d data stores checked" % seen)]
+
+
+def det_deletion_protection(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    hits, seen = [], 0
+    for r in ctx.res("AWS::RDS::DBInstance", "AWS::RDS::DBCluster", "AWS::DynamoDB::Table"):
+        if r["kind"] == "tf" and (r.get("tftype") == "aws_rds_cluster_instance" or tf_attr(r["text"], "cluster_identifier")):
+            continue
+        seen += 1
+        if r["kind"] == "tf":
+            name = "deletion_protection_enabled" if r["type"] == "AWS::DynamoDB::Table" else "deletion_protection"
+            if not truthy(tf_attr(r["text"], name)):
+                hits.append(rh(r, "fail", "%s not enabled" % name))
+        else:
+            dp = prop(r, "DeletionProtectionEnabled" if r["type"] == "AWS::DynamoDB::Table" else "DeletionProtection")
+            pol = r.get("deletion_policy")
+            if not truthy(dp) and pol not in ("Retain", "Snapshot", "RetainExceptOnCreate"):
+                hits.append(rh(r, "fail", "No deletion protection or Retain/Snapshot DeletionPolicy"))
+    return hits or [Hit("pass" if seen else "na", message="%d data stores checked" % seen)]
+
+
+def det_http_no_timeout(ctx):
+    if not ctx.code:
+        return [Hit("na")]
+    hits = []
+    for f, ln, line, _ in grep(ctx, [f for f in ctx.code if f.endswith(".py")],
+                               r"\b(requests|httpx)\.(get|post|put|patch|delete|head|request)\s*\("):
+        t = ctx.text(f)
+        seg = "\n".join(t.splitlines()[ln - 1:ln + 4])
+        call = seg[:seg.find(")") + 1] if ")" in seg else seg
+        if "timeout" not in call:
+            hits.append(Hit("fail", f, ln, line, "HTTP call without a timeout", "high", "medium"))
+    for f, ln, line, _ in grep(ctx, [f for f in ctx.code if f.endswith(".go")], r"http\.(Get|Post|Head)\(|&http\.Client\{\}"):
+        hits.append(Hit("fail", f, ln, line, "Go default HTTP client has no timeout", "high", "medium"))
+    return hits or [Hit("pass", message="No HTTP calls without timeouts found")]
+
+
+def det_autoscaling(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    svcs = ctx.res("AWS::ECS::Service")
+    if not svcs:
+        return [Hit("na", message="No ECS services")]
+    targets = ctx.res("AWS::ApplicationAutoScaling::ScalableTarget")
+    hits = [rh(r, "fail", "ECS service without an autoscaling target", severity="medium", confidence="medium")
+            for r in svcs if not any(r["name"] in t["text"] for t in targets)]
+    return hits or [Hit("pass", message="Services have autoscaling targets")]
+
+
+def det_load_tests(ctx):
+    m = [f for f in ctx.files if re.search(r"(^|/)(k6|locust|gatling|jmeter|artillery|loadtest|load-test|perf)(/|[._-])", f, re.I)
+         or f.endswith((".jmx",))]
+    if m:
+        return [Hit("pass", m[0], None, None, "Load test assets found")]
+    return _presence(ctx, r"\bk6\b|locust|gatling|jmeter|artillery", "Load testing in pipeline", "No load or performance tests found", "medium")
+
+
+def det_ci_present(ctx):
+    if ctx.ci_files:
+        return [Hit("pass", ctx.ci_files[0], None, None, "CI/CD pipeline found")]
+    return [Hit("fail", None, None, None, "No CI/CD pipeline configuration found", "high", "medium")]
+
+
+def det_codeowners(ctx):
+    for f in ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"):
+        if f in ctx.files:
+            return [Hit("pass", f, None, None, "Code owners defined")]
+    return [Hit("needs_review", message="No CODEOWNERS: confirm required reviews via branch protection", confidence="low", severity="low")]
+
+
+def det_iac_present(ctx):
+    if ctx.has_iac():
+        r = ctx.resources[0]
+        return [Hit("pass", r["file"], r["line"], None, "%d IaC resources found" % len(ctx.resources))]
+    if any(f.endswith(("cdk.json", "serverless.yml", "Pulumi.yaml", "template.yaml", "sam.yaml")) for f in ctx.files):
+        return [Hit("pass", message="IaC project found (synthesise templates for deeper checks)")]
+    return [Hit("needs_review", message="No infrastructure as code found in this repo", confidence="low")]
+
+
+def det_security_policy(ctx):
+    for f in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md", ".well-known/security.txt", "security.txt"):
+        if f in ctx.files:
+            return [Hit("pass", f, None, None, "Vulnerability disclosure policy found")]
+    return [Hit("fail", None, None, None, "No SECURITY.md or security.txt", "high", "low")]
+
+
+def det_tests_present(ctx):
+    t = [f for f in ctx.code if is_test_path(f)]
+    if not ctx.code:
+        return [Hit("na")]
+    if t:
+        return [Hit("pass", t[0], None, None, "%d test files found" % len(t))]
+    return [Hit("fail", None, None, None, "No automated tests found", "high", "medium")]
+
+
+def det_sast(ctx):
+    return _presence(ctx, r"codeql|semgrep|sonar|bandit|checkov|tfsec|trivy\s+(config|fs)|gitleaks|trufflehog|"
+                          r"snyk\s+code|brakeman|gosec|spotbugs|eslint-plugin-security|detect-secrets|kics|cfn-nag|cfn-lint",
+                     "Static analysis or secret scanning found", "No SAST or secret scanning in CI", "high")
+
+
+def det_adr_present(ctx):
+    m = [f for f in ctx.docs if re.search(r"(^|/)(adr|adrs|decisions|architecture)(/|[-_.])|design|hld|lld|solution", f, re.I)]
+    if m:
+        return [Hit("pass", m[0], None, None, "%d design/decision documents found" % len(m))]
+    return [Hit("fail" if ctx.code else "na", None, None, None, "No ADRs or design documents found", "medium", "low")]
+
+
+EOL = [
+    (r"python(2\.7|3\.[0-9])\b(?!\d)", "Python <= 3.9 (EOL)"),
+    (r"nodejs(4\.3|6\.10|8\.10|10|12|14|16|18)\.x", "Node.js <= 18 Lambda runtime (EOL)"),
+    (r"ruby2\.\d|dotnetcore\d|dotnet6\b|go1\.x|java8\b(?!\.al2)", "Deprecated Lambda runtime"),
+]
+
+
+def det_eol_runtime(ctx):
+    files = ctx.tf + ctx.cfn + [f for f in ctx.files if os.path.basename(f) in ("serverless.yml", "template.yaml", ".python-version", ".nvmrc", "runtime.txt")]
+    hits = []
+    for rx, label in EOL:
+        for f, ln, line, _ in grep(ctx, files, rx):
+            hits.append(Hit("fail", f, ln, line, label))
+    for f in ctx.dockerfiles:
+        t = ctx.text(f)
+        for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", t, re.M | re.I):
+            img = m.group(1).lower()
+            if re.match(r"(.*/)?python:(2|3\.[0-9])(\b|-|$)(?!\d)", img) or re.match(r"(.*/)?node:(1[0-8]|[0-9])(\b|-|$|\.)", img) \
+                    or re.match(r"(.*/)?(openjdk|java):(7|8)(\b|-|$)", img) or re.match(r"(.*/)?(ubuntu:(18\.04|16\.04)|debian:(stretch|buster)|centos:)", img):
+                hits.append(Hit("fail", f, line_of(t, m.start()), "FROM " + m.group(1), "End-of-life base image"))
+    if not files and not ctx.dockerfiles:
+        return [Hit("na")]
+    return hits or [Hit("pass", message="No end-of-life runtimes found")]
+
+
+def det_tags(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    prov = [f for f in ctx.tf if re.search(r"default_tags\s*\{", ctx.text(f))]
+    if prov:
+        return [Hit("pass", prov[0], None, None, "Provider default_tags set")]
+    taggable = [r for r in ctx.resources if r.get("block", "resource") == "resource" and r["type"].startswith("AWS::")]
+    untagged = [r for r in taggable if not re.search(r"\btags\s*=|\bTags\b", r["text"])]
+    if taggable and len(untagged) > len(taggable) / 2:
+        return [Hit("fail", untagged[0]["file"], untagged[0]["line"], None,
+                    "%d of %d resources have no tags and no provider default_tags" % (len(untagged), len(taggable)), "medium", "low")]
+    return [Hit("pass", message="Resources tagged")]
+
+
+def det_budgets(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    b = ctx.res("AWS::Budgets::Budget", "AWS::CE::AnomalyMonitor")
+    if b:
+        return [rh(b[0], "pass", "Budget or anomaly monitor defined")]
+    return [Hit("needs_review", message="No budgets or cost anomaly monitors in IaC", confidence="low", severity="low")]
+
+
+def det_secret_rotation(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    s = ctx.res("AWS::SecretsManager::Secret")
+    if not s:
+        return [Hit("needs_review", message="No Secrets Manager secrets in IaC: confirm where secrets are stored", confidence="low")]
+    rot = ctx.res("AWS::SecretsManager::RotationSchedule")
+    hits = [rh(r, "needs_review", "Secret without a rotation schedule in IaC", confidence="medium", severity="low")
+            for r in s if not any(r["name"] in x["text"] for x in rot)]
+    return hits or [Hit("pass", message="Secrets have rotation schedules")]
+
+
+def det_lifecycle(ctx):
+    if not ctx.has_iac():
+        return [Hit("na", message="No IaC found")]
+    b = ctx.res("AWS::S3::Bucket")
+    if not b:
+        return [Hit("na")]
+    lc = ctx.res("BW::S3::Lifecycle")
+    missing = [r for r in b if not (any(r["name"] in x["text"] for x in lc) or re.search(r"lifecycle_rule|LifecycleConfiguration", r["text"]))]
+    if missing:
+        return [rh(missing[0], "needs_review", "%d buckets without lifecycle/retention rules" % len(missing), confidence="medium", severity="low")]
+    return [Hit("pass", message="Buckets have lifecycle rules")]
+
+
+UK_ADEQUATE = re.compile(r"\b(eu-west-2|eu-west-1|eu-west-3|eu-central-1|eu-central-2|eu-north-1|eu-south-1|eu-south-2)\b")
+
+
+def det_region_residency(ctx):
+    files = ctx.tf + ctx.cfn + [f for f in ctx.files if os.path.basename(f) in ("cdk.json", "samconfig.toml", "serverless.yml")] \
+        + [f for f in ctx.code if re.search(r"(^|/)bin/|app\.(ts|py)$|cdk", f)]
+    if not files:
+        return [Hit("na", message="No deployment configuration")]
+    regs = grep(ctx, files, r"\b(us|eu|ap|sa|ca|me|af|il|mx)-(east|west|north|south|central|northeast|southeast|southwest|northwest)-\d\b", per_file_limit=5)
+    if not regs:
+        return [Hit("needs_review", message="Deployment region not set in code: confirm data residency", confidence="low")]
+    non = [(f, ln, line) for f, ln, line, m in regs if not UK_ADEQUATE.search(m.group(0))]
+    if non:
+        return [Hit("needs_review", f, ln, line, "Region outside UK/EEA: confirm no personal data is stored or processed there, or that transfers are safeguarded", "medium", "high")
+                for f, ln, line in non[:5]]
+    return [Hit("pass", regs[0][0], regs[0][1], regs[0][2], "UK/EEA regions only")]
+
+
+def det_region_dependency(ctx):
+    files = ctx.tf + ctx.cfn + ctx.code
+    hits = grep(ctx, files, r"\bus-east-1\b", per_file_limit=3)
+    if hits:
+        f, ln, line, _ = hits[0]
+        return [Hit("needs_review", f, ln, line, "Dependency on us-east-1 (global control planes / ACM for CloudFront): document region-failure behaviour", "medium")]
+    return [Hit("na")]
+
+
+def det_pan_pattern(ctx):
+    rx = re.compile(r"(?<![\d.])(?:\d[ -]?){12,18}\d(?![\d.])")
+    hits = []
+    for f in ctx.text_files:
+        if os.path.basename(f) in LOCKFILES or f.endswith((".svg", ".min.js")):
+            continue
+        t = ctx.text(f)
+        for m in rx.finditer(t):
+            digits = re.sub(r"\D", "", m.group(0))
+            if not (13 <= len(digits) <= 19) or not digits[0] in "3456" or not _luhn(digits):
+                continue
+            ctxline = t.splitlines()[line_of(t, m.start()) - 1]
+            if not re.search(r"card|pan|visa|master|amex|payment|cc_?num", ctxline + f, re.I):
+                continue
+            in_test = is_test_path(f)
+            hits.append(Hit("needs_review" if in_test else "fail", f, line_of(t, m.start()), digits[:6] + "******" + digits[-4:],
+                            "Card number pattern (Luhn-valid)" + (" in test data: confirm it is a scheme test PAN" if in_test else ""),
+                            "medium", "low" if in_test else "critical"))
+            if len(hits) > 20:
+                break
+    cvv = grep(ctx, ctx.code, r"\b(cvv|cvc|cvv2|card_?security_?code)\b\s*[:=]")
+    hits += [Hit("needs_review", f, ln, line, "CVV/CVC field handled: confirm it is never stored", "medium", "high") for f, ln, line, _ in cvv[:5]]
+    return hits or [Hit("na", message="No card data patterns found")]
+
+
+def _luhn(s):
+    total, alt = 0, False
+    for ch in reversed(s):
+        d = int(ch)
+        if alt:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+        alt = not alt
+    return total % 10 == 0
+
+
+def det_a11y_tests(ctx):
+    if not any(f.endswith((".tsx", ".jsx", ".vue", ".svelte", ".html")) for f in ctx.files):
+        return [Hit("na", message="No front-end code")]
+    return _presence(ctx, r"axe-core|@axe-core|pa11y|lighthouse|jest-axe|cypress-axe|playwright.*axe",
+                     "Automated accessibility checks found", "No automated accessibility checks found", "medium")
+
+
+AI_PAT = (r"\b(openai|anthropic|bedrock-runtime|bedrock_runtime|BedrockRuntime|InvokeModel|converse\(|langchain|langgraph|llama_?index|"
+          r"transformers|strands|agentcore|bedrock-agentcore|vertexai|google\.generativeai|mistralai|cohere|ollama|litellm|"
+          r"@ai-sdk|ai/react|semantic[_-]kernel|autogen|crewai)\b")
+
+
+def det_ai_usage(ctx):
+    files = ctx.code + [f for f in ctx.files if os.path.basename(f) in (
+        "package.json", "requirements.txt", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "Gemfile")] + ctx.tf + ctx.cfn
+    m = grep(ctx, files, AI_PAT, flags=re.I, per_file_limit=1)
+    if not m:
+        return [Hit("na", message="No AI/LLM usage detected", gate=True)]
+    f, ln, line, _ = m[0]
+    return [Hit("needs_review", f, ln, line, "AI/LLM usage found: review this control", "medium")]
+
+
+DETECTORS = {k[4:]: v for k, v in globals().items() if k.startswith("det_")}
+
+
+def doc_keywords(ctx, keywords, max_hits=3):
+    """Return evidence lines in docs for any keyword."""
+    if not keywords:
+        return []
+    rx = re.compile("|".join(r"\b" + re.escape(k) for k in keywords), re.I)
+    out = []
+    for f in ctx.docs:
+        t = ctx.text(f)
+        for m in rx.finditer(t):
+            ln = line_of(t, m.start())
+            out.append((f, ln, t.splitlines()[ln - 1].strip()[:200]))
+            break
+        if len(out) >= max_hits:
+            break
+    return out

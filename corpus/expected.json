@@ -1,0 +1,143 @@
+{
+ "note": "Deterministic expectations per case. expect_fail: checks that must fail. expect_not_fail: checks that must not fail (traps and compliant code). Judgement checks are scored separately when agent verdicts are supplied.",
+ "cases": {
+  "tf-bad": {
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-001",
+    "NM-SEC-003",
+    "NM-SEC-012",
+    "NM-SEC-013",
+    "NM-SEC-015",
+    "NM-SEC-030",
+    "NM-SEC-031",
+    "NM-RES-003",
+    "NM-RES-004",
+    "NM-RES-007",
+    "NM-OBS-005",
+    "NM-MAINT-004",
+    "NM-COST-001",
+    "NM-SEC-026"
+   ],
+   "expect_not_fail": []
+  },
+  "tf-good": {
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-001",
+    "NM-SEC-003",
+    "NM-SEC-012",
+    "NM-SEC-013",
+    "NM-SEC-015",
+    "NM-SEC-030",
+    "NM-SEC-031",
+    "NM-RES-003",
+    "NM-RES-004",
+    "NM-RES-007",
+    "NM-OBS-001",
+    "NM-OBS-005",
+    "NM-MAINT-004",
+    "NM-COST-001",
+    "NM-SEC-026"
+   ]
+  },
+  "cfn-bad": {
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-012",
+    "NM-SEC-015",
+    "NM-SEC-030",
+    "NM-SEC-031",
+    "NM-RES-003",
+    "NM-OBS-005",
+    "NM-RES-007"
+   ],
+   "expect_not_fail": []
+  },
+  "py-bad": {
+   "inputs": "code",
+   "expect_fail": [
+    "NM-SEC-010",
+    "NM-SEC-013",
+    "NM-SEC-014",
+    "NM-SEC-020",
+    "NM-SEC-021",
+    "NM-SEC-025",
+    "NM-RES-006",
+    "NM-OBS-002",
+    "NM-SEC-033",
+    "NM-SUP-001",
+    "NM-MAINT-004",
+    "NM-MAINT-001"
+   ],
+   "expect_not_fail": []
+  },
+  "py-good": {
+   "inputs": "code",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-010",
+    "NM-SEC-013",
+    "NM-SEC-014",
+    "NM-SEC-020",
+    "NM-SEC-021",
+    "NM-SEC-025",
+    "NM-RES-006",
+    "NM-OBS-002",
+    "NM-SEC-033",
+    "NM-SUP-001",
+    "NM-MAINT-004",
+    "NM-MAINT-001"
+   ]
+  },
+  "design-good": {
+   "inputs": "design",
+   "expect_evidence": [
+    "NM-RES-001",
+    "NM-RES-002",
+    "NM-RES-005",
+    "NM-SEC-027",
+    "NM-SUP-004",
+    "NM-PRIV-001",
+    "NM-PRIV-002",
+    "NM-PRIV-003",
+    "NM-OPS-001",
+    "NM-OPS-002",
+    "NM-PERF-001",
+    "NM-RES-008"
+   ],
+   "expect_no_evidence": []
+  },
+  "design-bad": {
+   "inputs": "design",
+   "expect_evidence": [],
+   "expect_no_evidence": [
+    "NM-RES-001",
+    "NM-RES-002",
+    "NM-RES-005",
+    "NM-SEC-027",
+    "NM-SUP-004",
+    "NM-PRIV-001",
+    "NM-PRIV-002",
+    "NM-OPS-001",
+    "NM-OPS-002",
+    "NM-PERF-001"
+   ]
+  },
+  "wf-bad": {
+   "inputs": "code",
+   "expect_fail": [
+    "NM-SUP-005"
+   ],
+   "expect_not_fail": []
+  },
+  "wf-good": {
+   "inputs": "code",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SUP-005"
+   ]
+  }
+ }
+}
