@@ -354,5 +354,77 @@ class MCP(Base):
         self.assertTrue(os.path.exists(os.path.join(self.out, "verdict-state.json")))
 
 
+class StressRegressions(Base):
+    """Found by hostile inputs, six more real repos (rds module, k8s examples, NodeGoat, fastapi, cdk examples, checkov) and fuzzing."""
+    _scan = RealWorldRegressions._scan
+
+    def test_reference_names_and_hashes_are_not_credentials(self):
+        got, _ = self._scan({"app.py": 'secret_name = "rds-db-credentials/prod-secret"\nSECRET_ARN = "arn:aws:secretsmanager:x"\n'
+                                       'u = {"hashed_password": "$2b$12$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW"}\n'})
+        self.assertNotIn(("NM-SEC-010", "fail"), got)
+
+    def test_credential_in_docs_needs_review(self):
+        got, _ = self._scan({"docs/setup.md": "    PASSWORD = 'Pr0d-Passw0rd!x'\n", "app.py": "x = 1\n"})
+        self.assertNotIn(("NM-SEC-010", "fail"), got)
+        self.assertIn(("NM-SEC-010", "needs_review"), got)
+
+    def test_log_message_text_and_references_are_not_fields(self):
+        got, _ = self._scan({"a.js": "console.log(`Retrieving secret from ${secretArn}`);\nconsole.log('Host:', secret.host);\n"})
+        self.assertNotIn(("NM-OBS-002", "fail"), got)
+        got, _ = self._scan({"b.js": "console.log('user', user.password);\n"})
+        self.assertIn(("NM-OBS-002", "fail"), got)
+
+    def test_js_yaml_load_and_eval_method_definitions(self):
+        got, _ = self._scan({"y.ts": "return yaml.load(doc);\n", "t.py": "class N:\n    def eval(self, context):\n        return 1\n"})
+        self.assertNotIn(("NM-SEC-021", "fail"), got)
+        self.assertNotIn(("NM-SEC-020", "fail"), got)
+
+    def test_lambda_base_image_is_not_root(self):
+        got, _ = self._scan({"Dockerfile": "FROM node:20 AS b\nRUN true\nFROM public.ecr.aws/lambda/nodejs:20\nCMD [\"h\"]\n"})
+        self.assertNotIn(("NM-SEC-033", "fail"), got)
+
+    def test_skipped_files_are_reported_and_symlinks_do_not_escape(self):
+        repo = os.path.join(self.tmp, "rw")
+        os.makedirs(repo, exist_ok=True)
+        open(os.path.join(repo, "big.py"), "w").write("x = 1\n" * 400000)
+        secret = os.path.join(self.tmp, "outside.py")
+        open(secret, "w").write('API_KEY = "Zx9Qw8Er7Ty6Ui5Op4As"\n')
+        os.symlink(secret, os.path.join(repo, "link.py"))
+        got, doc = self._scan({"ok.py": "x = 1\n"})
+        self.assertNotIn(("NM-SEC-010", "fail"), got)
+        self.assertEqual({s["file"] for s in doc["meta"]["skipped"]}, {"big.py", "link.py"})
+
+    def test_bad_inputs_exit_cleanly(self):
+        code, text = run("scan", os.path.join(self.tmp, "missing"), "--out", self.out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("No such directory", text)
+        plan = os.path.join(self.tmp, "plan.json")
+        open(plan, "w").write("not json")
+        code, text = run("scan", self.repo, "--tf-plan", plan, "--out", self.out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("cannot read Terraform plan", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_malformed_verdicts_are_rejected_not_crashes(self):
+        from nfr_magic import verdicts as V
+        base = {"check": "NM-SEC-020", "status": "fail", "confidence": "high", "evidence": "x"}
+        junk = [None, "x", [1], 5, 1.5, True, {}, ["a"], "a\x00b", float("inf")]
+        for k in ("check", "status", "file", "line", "quote", "node", "severity", "false_positives"):
+            for v in junk:
+                ok, errs = V.validate([dict(base, **{k: v})], {"NM-SEC-020"}, self.repo, set(), set())
+        for top in ({"a": 1}, "s", None, 5, ["x", None]):
+            ok, errs = V.validate(top, {"NM-SEC-020"}, self.repo, set(), set())
+            self.assertFalse(ok)
+            self.assertTrue(errs)
+
+    def test_mcp_survives_garbage(self):
+        lines = ["[1,2]", "5", "null", "{bad", json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})]
+        p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp"], input="\n".join(lines) + "\n",
+                           capture_output=True, text=True, cwd=ROOT, timeout=60)
+        out = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
+        self.assertEqual(len(out), 5)
+        self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 9, "result": {}})
+
+
 if __name__ == "__main__":
     unittest.main()

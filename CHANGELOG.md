@@ -6,13 +6,14 @@ From a three-loop review (code read, real-repo runs, product). Every fix has a r
 
 - **Fixed:** scan crash on CloudFormation YAML with unquoted dates when PyYAML is installed.
 - **Trust:** pass, fail and partial verdicts that cite a file need a line and a quote of 12+ characters; path containment uses realpath; severity is validated; stale and rejected verdicts return to the front of the queue; `report` no longer rewrites agent-findings.json (fingerprints live in verdict-state.json).
-- **Accuracy:** credentials judged on the value; test-fixture secrets are review items; IAM Deny guardrails no longer flagged; `model.eval()` no longer flagged; resource links need real references; values set by variables are review items; unexpanded modules and non-AWS IaC are reported. django went from 404 to 56 open findings, juice-shop from 339 to 95.
+- **Accuracy:** credentials judged on the value; test-fixture secrets are review items; IAM Deny guardrails no longer flagged; `model.eval()` no longer flagged; resource links need real references; values set by variables are review items; unexpanded modules and non-AWS IaC are reported. django went from 404 to 47 failing findings, juice-shop from 339 to 85.
 - **New:** `--tf-plan` (terraform show -json), Kubernetes pack, `diff` and `ci --base` (gate on new findings, sticky PR comment), `init`, `doctor`, `--json` output, Claude Code plugin (command, skill, verifier agent, MCP, pre-push gate).
 - **MCP:** protocol negotiation, resource templates, `nfr_review` prompt, batch verdicts, atomic locked writes.
 - **Score:** undecided checks count as 0, and the report shows % decided and how many control mappings a person has reviewed.
 - **Speed:** linear architecture derivation and cached line offsets (aws-cloudformation-templates: 173 s to 3 s).
 - **Benchmark:** real-world corpus set and before/after counts on four public repos.
 - **Install:** the GitHub Action installs its own checkout; docs install from GitHub until a PyPI release.
+- **Hardening:** stress-tested on hostile files, ten public repos and fuzzed verdicts and MCP messages. Files not read (over 2 MB, broken links) are reported; symlinks never lead out of the repo; a missing path or unreadable plan exits cleanly; malformed verdicts are rejected, not crashes; the MCP server survives any input line. Fewer false positives on secret names, ARNs and hashes, docs examples, log message text, js-yaml, `def eval` and Lambda base images.
 
 ## 0.2.0 (2026-12-18)
 

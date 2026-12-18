@@ -118,7 +118,8 @@ def call(name, a):
                               "next_offset": off + lim if off + lim < len(left) else None}, indent=1)
     if name in ("nfr_record_verdict", "nfr_record_verdicts"):
         out = a["out"]
-        vs = [dict(a["verdict"])] if name == "nfr_record_verdict" else [dict(x) for x in a.get("verdicts") or []]
+        vs = [a.get("verdict")] if name == "nfr_record_verdict" else a.get("verdicts")
+        vs = [dict(x) if isinstance(x, dict) else x for x in vs] if isinstance(vs, list) else vs  # copies; validate() rejects bad shapes
         return _record(out, vs)
     if name == "nfr_render":
         code, text = _cli(["report", "--out", a["out"]])
@@ -177,6 +178,9 @@ def serve(stdin=sys.stdin, stdout=sys.stdout):
         except ValueError:
             send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             continue
+        if not isinstance(msg, dict):  # batches were removed from MCP; anything else is not a request
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: send one JSON-RPC object per line"}})
+            continue
         mid, method = msg.get("id"), msg.get("method")
         if mid is None:  # notification
             continue
@@ -217,6 +221,9 @@ def serve(stdin=sys.stdin, stdout=sys.stdout):
                 send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found: %s" % method}})
                 continue
             send({"jsonrpc": "2.0", "id": mid, "result": res})
-        except Exception as e:  # keep the server alive
-            send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "Error: %s" % e}], "isError": True}})
+        except Exception as e:  # keep the server alive: tool failures are tool results, anything else a JSON-RPC error
+            if method == "tools/call":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "Error: %s" % e}], "isError": True}})
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "Internal error: %s" % e}})
     return 0

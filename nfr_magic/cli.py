@@ -75,11 +75,16 @@ def check_selected(c, stds):
 def run_scan(args):
     std, checks, cwe = load_catalogue()
     root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        sys.exit("No such directory: %s" % args.path)
     cfg = load_config(root, args.config)
     stds = resolve_standards(args.standards or cfg.get("standards"), std)
     inputs = [x.strip() for x in (args.inputs or cfg.get("inputs") or "code,iac,docs").split(",")]
     ignore = list(cfg.get("ignore", [])) + list(args.ignore or [])
-    ctx = D.Context(root, [x for x in inputs if x != "design"] or ["docs"], ignore, tf_plan=getattr(args, "tf_plan", None))
+    try:
+        ctx = D.Context(root, [x for x in inputs if x != "design"] or ["docs"], ignore, tf_plan=getattr(args, "tf_plan", None))
+    except D.PlanError as e:
+        sys.exit(str(e))
     design = "design" in inputs or ("docs" in inputs and not ctx.code and not ctx.has_iac() and bool(ctx.docs))
     if design:
         inputs = sorted(set(inputs) - {"design"} | {"docs"})
@@ -147,7 +152,9 @@ def run_scan(args):
             "mode": "design" if design else "repo", "doc_files": ctx.docs[:200],
             "parse_errors": [{"file": f, "error": e} for f, e in ctx.parse_errors],
             "tf_plan": bool(getattr(args, "tf_plan", None)), "tf_modules_unexpanded": len(ctx.tf_modules),
-            "out_of_scope": ctx.out_of_scope}
+            "out_of_scope": ctx.out_of_scope, "skipped": [{"file": f, "reason": w} for f, w in ctx.skipped]}
+    if ctx.skipped:
+        print("warn: %d file(s) not read: %s" % (len(ctx.skipped), ", ".join("%s (%s)" % x for x in ctx.skipped[:5])), file=sys.stderr)
     for f, e in ctx.parse_errors:
         print("warn: could not parse %s (%s); its resources were skipped" % (f, e), file=sys.stderr)
     doc = {"meta": meta, "results": results, "external": external, "config": cfg}
@@ -247,7 +254,7 @@ def merge(out, cfg, force=False):
             raw = json.load(open(af))
         except ValueError as e:
             sys.exit("agent-findings.json is not valid JSON: %s" % e)
-    reviews = raw.get("reviews", [])
+    reviews = raw.get("reviews", []) if isinstance(raw, dict) else raw  # validate() rejects anything that is not a list
     by_id = {r["id"]: r for r in doc["results"]}
     arch = load_architecture(out, cfg)
     node_ids = {n["id"] for n in arch["nodes"]}

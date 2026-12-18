@@ -19,6 +19,10 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", 
 MAX_BYTES = 2_000_000
 
 
+class PlanError(ValueError):
+    pass
+
+
 class Hit(dict):
     """status: fail | needs_review | partial | pass | na. gate=True on an na hit makes the whole check not applicable."""
     def __init__(self, status, file=None, line=None, evidence=None, message=None, confidence="high", severity=None, gate=False):
@@ -49,6 +53,7 @@ class Context:
         self._text = {}
         self._lines = {}
         self.files = []
+        self.skipped = []  # (file, reason): read nothing from these, and say so
         for d, dirs, fs in os.walk(self.root):
             dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not _is_nfr_magic_dir(os.path.join(d, x)))
             for f in sorted(fs):
@@ -56,6 +61,18 @@ class Context:
                 if any(fnmatch.fnmatch(rel, g) for g in self.ignore):
                     continue
                 if rel.startswith("cdk.out/") and not f.endswith(".template.json"):
+                    continue
+                p = os.path.join(d, f)
+                if os.path.islink(p):
+                    real = os.path.realpath(p)
+                    if os.path.commonpath([real, os.path.realpath(self.root)]) != os.path.realpath(self.root):
+                        self.skipped.append((rel, "symlink outside the repo"))
+                        continue
+                try:
+                    if os.path.getsize(p) > MAX_BYTES:
+                        self.skipped.append((rel, "larger than %d MB" % (MAX_BYTES // 1_000_000)))
+                except OSError:
+                    self.skipped.append((rel, "broken link or unreadable"))
                     continue
                 self.files.append(rel)
         self.code = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT]
@@ -73,7 +90,12 @@ class Context:
         self.tf_modules = []
         if tf_plan:  # resolved values with modules expanded: replaces the regex parse of .tf files
             rel = os.path.relpath(os.path.abspath(tf_plan), self.root).replace("\\", "/")
-            self.resources += parse_tf_plan(rel if not rel.startswith("..") else tf_plan, open(tf_plan, encoding="utf-8").read())
+            try:
+                plan_text = open(tf_plan, encoding="utf-8").read()
+                self.resources += parse_tf_plan(rel if not rel.startswith("..") else tf_plan, plan_text)
+            except (OSError, ValueError, AttributeError, KeyError, TypeError) as e:
+                raise PlanError("cannot read Terraform plan %s: %s. Make it with: terraform show -json plan.out > plan.json"
+                                % (tf_plan, e))
         else:
             for f in self.tf:
                 t = self.text(f)
@@ -566,13 +588,27 @@ def det_secrets(ctx):
                 continue
             if literal and not _looks_secret(secret, m.group(0)):
                 continue
+            if literal and (REF_NAME.search(re.split(r"[\"']?\s*[:=]", m.group(0))[0]) or secret.startswith(("$2a$", "$2b$", "$2y$", "$argon2"))):
+                continue  # secret_name, SECRET_ARN, hashed_password, a bcrypt hash: a pointer or a hash, not a credential
             in_test = is_test_path(f)
             masked = val[:6] + "…" + "*" * 4
-            if in_test:  # fixtures are reported for review, kept out of the score and the gate
-                hits.append(Hit("needs_review", f, ln, masked, label + " in test data: confirm it is not a real credential", "medium", "low"))
+            in_docs = f in ctx.docs or f.endswith((".md", ".rst", ".adoc")) or f.startswith(("docs/", "doc/"))
+            if in_test or (in_docs and sev != "critical"):  # fixtures and docs examples: review, kept out of the score and gate
+                where = "test data" if in_test else "documentation"
+                hits.append(Hit("needs_review", f, ln, masked, label + " in %s: confirm it is not a real credential" % where, "medium", "low"))
             else:
                 hits.append(Hit("fail", f, ln, masked, label, conf, sev))
     return hits
+
+
+REF_NAME = re.compile(r"(?i)(hash|(_|\b|(?<=[a-z]))(name|arn|id|ids|path|file|url|uri|header|field|env|var|ref|type|prefix|"
+                      r"region|policy|label|param|parameter|length|len|regex|pattern|key_?id|location|dir)$)")
+
+
+def _code_only(line):
+    """The line with string literals removed but their interpolations kept, so prose in a message is not a field."""
+    keep = " ".join(re.findall(r"\$?\{([^{}]*)\}", line))
+    return re.sub(r"([\"'`])(?:\\.|(?!\1).)*\1", " ", line) + " " + keep
 
 
 def _entropy(s):
@@ -780,7 +816,8 @@ def det_shell_injection(ctx):
         return [Hit("na")]
     p = (r"os\.system\s*\(|os\.popen\s*\(|subprocess\.\w+\([^)]*shell\s*=\s*True|"
          r"child_process\.exec(Sync)?\s*\(\s*`[^`]*\$\{|\bexec(Sync)?\s*\(\s*`[^`]*\$\{|Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"]|(?<![.\w])eval\s*\(\s*(?![\"'`)])")
-    return [Hit("fail", f, ln, line, "Shell or eval with dynamic input", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+    return [Hit("fail", f, ln, line, "Shell or eval with dynamic input", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)
+            if not re.search(r"\b(def|function|func|fn)\s+eval\s*\(|\beval\s*\(\s*self\b", line)] \
         or [Hit("pass", message="No shell or eval injection patterns found")]
 
 
@@ -790,7 +827,9 @@ def det_unsafe_deserialisation(ctx):
     p = (r"pickle\.loads?\(|cPickle\.loads?\(|marshal\.loads?\(|yaml\.load\((?![^)]*SafeLoader)|yaml\.unsafe_load|"
          r"jsonpickle\.decode|BinaryFormatter|ObjectInputStream\s*\(|\bunserialize\s*\(|XMLDecoder|"
          r"TypeNameHandling\.(All|Auto|Objects)")
-    return [Hit("fail", f, ln, line, "Unsafe deserialisation API", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+    js = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
+    return [Hit("fail", f, ln, line, "Unsafe deserialisation API", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)
+            if not (f.endswith(js) and re.search(r"yaml\.load\(", line) and not re.search(r"unsafe|DEFAULT_FULL|JSON_SCHEMA", line))] \
         or [Hit("pass", message="No unsafe deserialisation found")]
 
 
@@ -959,6 +998,9 @@ def det_dockerfile_root(ctx):
     for f in ctx.dockerfiles:
         t = ctx.text(f)
         users = re.findall(r"^\s*USER\s+(\S+)", t, re.M | re.I)
+        froms = re.findall(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", t, re.M | re.I)
+        if not users and froms and re.search(r"(public\.ecr\.aws/lambda/|amazon/aws-lambda-|distroless/.*:nonroot|cgr\.dev/)", froms[-1]):
+            continue  # final stage is a Lambda or nonroot base image: it does not run as root
         if not users:
             hits.append(Hit("fail", f, 1, None, "No USER instruction: container runs as root", "high", "medium"))
         elif users[-1].lower() in ("root", "0", "0:0"):
@@ -1088,7 +1130,10 @@ def det_pii_in_logs(ctx):
     p = (r"(log(ger)?|console|logging|Log|_log|slog|zap|logrus)\.(info|debug|warn|warning|error|log|trace|fatal|"
          r"Info|Debug|Warn|Error|Printf|Println)\s*\([^\n]*\b(password|passwd|secret|token|cvv|cvc|card_?number|"
          r"cardNumber|pan|sort_?code|account_?number|accountNumber|nino|national_?insurance|date_?of_?birth|dob)\b")
-    return [Hit("fail", f, ln, line, "Sensitive field passed to a log call", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
+    field = re.compile(r"(?<!\w)(password|passwd|secret|token|cvv|cvc|card_?number|cardNumber|pan|sort_?code|account_?number|"
+                       r"accountNumber|nino|national_?insurance|date_?of_?birth|dob)(?![\w]|\.(?!value|password|secret|token)\w)", re.I)
+    return [Hit("fail", f, ln, line, "Sensitive field passed to a log call", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)
+            if field.search(_code_only(line.split("(", 1)[1] if "(" in line else line))] \
         or [Hit("pass", message="No sensitive fields in log calls found")]
 
 
@@ -1249,6 +1294,10 @@ def det_iac_present(ctx):
         hits.append(Hit("needs_review", f, ln, 'module "%s"' % name,
                         "%d Terraform module call(s) not expanded: resources inside them were not checked. Run with --tf-plan"
                         % len(ctx.tf_modules), "high", "medium"))
+    if ctx.skipped:
+        f, why = ctx.skipped[0]
+        hits.append(Hit("needs_review", f, None, why, "%d file(s) were not read (%s): review them separately"
+                        % (len(ctx.skipped), ", ".join(sorted({w for _, w in ctx.skipped}))), "high", "low"))
     for kind, n in sorted(ctx.out_of_scope.items()):
         hits.append(Hit("needs_review", message="%d %s resource(s) are outside nfr-magic's detectors: review them separately" % (n, kind),
                         confidence="high", severity="medium"))

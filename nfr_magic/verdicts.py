@@ -65,11 +65,41 @@ def save_state(out, fps):
     os.replace(tmp, p)
 
 
+TEXT_FIELDS = ("check", "status", "confidence", "file", "quote", "evidence", "rationale", "node", "external_ref", "severity")
+MAX_CITED_BYTES = 5_000_000
+
+
+def _shape(rv):
+    """A type error in one verdict, as a message, so a malformed verdict is rejected instead of crashing the merge."""
+    if not isinstance(rv, dict):
+        return "each verdict must be a JSON object, got %s." % type(rv).__name__
+    for k in TEXT_FIELDS:
+        if rv.get(k) is not None and not isinstance(rv[k], str):
+            return "%s must be a string, got %s." % (k, type(rv[k]).__name__)
+    if "\0" in (rv.get("file") or ""):
+        return "file contains a NUL character."
+    ln = rv.get("line")
+    if ln is not None and (isinstance(ln, bool) or not (isinstance(ln, int) or (isinstance(ln, str) and ln.strip().isdigit()))):
+        return "line must be a whole number, got %r." % (ln,)
+    fps = rv.get("false_positives")
+    if fps is not None and not (isinstance(fps, list) and all(isinstance(x, str) for x in fps)):
+        return "false_positives must be a list of finding ID strings."
+    return None
+
+
 def validate(reviews, selected, root, finding_ids, node_ids):
     """Return (accepted, errors). Each error is a dict with index, check and message."""
     ok, errors = [], []
     seen = set()
+    if not isinstance(reviews, list):
+        return [], [{"index": None, "check": None, "where": "reviews",
+                     "message": "reviews must be a JSON list of verdict objects, got %s." % type(reviews).__name__}]
     for i, rv in enumerate(reviews):
+        bad = _shape(rv)
+        if bad:
+            cid = rv.get("check") if isinstance(rv, dict) and isinstance(rv.get("check"), str) else None
+            errors.append({"index": i, "check": cid, "message": bad, "where": "reviews[%d]" % i})
+            continue
         where = "reviews[%d] (%s)" % (i, rv.get("check", "?"))
         errs = []
         cid = rv.get("check")
@@ -102,6 +132,8 @@ def validate(reviews, selected, root, finding_ids, node_ids):
                 errs.append("file %r is outside the reviewed folder." % rv["file"])
             elif not os.path.isfile(p):
                 errs.append("cited file %r does not exist in the reviewed folder. Cite a real path relative to the root." % rv["file"])
+            elif os.path.getsize(p) > MAX_CITED_BYTES:
+                errs.append("cited file %r is too large to check (over %d MB)." % (rv["file"], MAX_CITED_BYTES // 1_000_000))
             else:
                 lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
                 ln = rv.get("line")
