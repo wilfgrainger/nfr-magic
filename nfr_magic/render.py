@@ -64,7 +64,12 @@ def write_md(doc, out):
     fs = s["findings_by_severity"]
     L.append("Open findings: " + ", ".join("%d %s" % (fs[x], x) for x in SEV if fs.get(x)) if any(fs.values()) else "Open findings: none")
     L.append("")
-    L.append("Score counts pass as 1 and partial as 0.5 over assessed checks. Checks that need review or lack evidence are not scored: they are listed for the agent or a human to decide.")
+    L.append("Score counts pass as 1, partial as 0.5 and undecided as 0 over all applicable checks (%s of %s decided). "
+             "Checks that need review or lack evidence are listed for the agent or a human to decide." % (s.get("assessed"), s.get("applicable")))
+    mp = s.get("mappings") or {}
+    if mp.get("total"):
+        L.append("")
+        L.append("Control mappings: %d of %d reviewed by a person; the rest are maintainer proposals (see provenance)." % (mp.get("reviewed", 0), mp["total"]))
     L.append("")
     fails = [r for r in doc["results"] if r["status"] == "fail"]
     fails.sort(key=lambda r: (SEV.index(r["effective_severity"]), r["id"]))

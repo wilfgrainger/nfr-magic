@@ -245,6 +245,39 @@ class MCP(Base):
         self.assertEqual(out[0]["result"]["serverInfo"]["name"], "nfr-magic")
         self.assertIn("nfr_record_verdict", [t["name"] for t in out[1]["result"]["tools"]])
 
+    def test_negotiates_version_resources_prompts_and_batch(self):
+        run("scan", self.repo, "--out", self.out)
+        line = open(os.path.join(self.repo, "docs", "design.md")).read().splitlines()[0]
+        good = {"check": "NM-RES-002", "status": "fail", "confidence": "high", "file": "docs/design.md", "line": 1, "quote": line, "evidence": "x"}
+        bad = {"check": "NM-RES-001", "status": "pass", "confidence": "high", "file": "docs/design.md", "evidence": "x"}
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+                {"jsonrpc": "2.0", "id": 2, "method": "prompts/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nfr_record_verdicts",
+                                                                              "arguments": {"out": self.out, "verdicts": [good, bad]}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": {"uri": "nfr-magic://queue?out=" + self.out}}]
+        p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp"], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                           capture_output=True, text=True, cwd=ROOT, timeout=60)
+        out = {m["id"]: m for m in (json.loads(l) for l in p.stdout.splitlines() if l.strip())}
+        self.assertNotEqual(out[1]["result"]["protocolVersion"], "1999-01-01")
+        self.assertEqual(out[2]["result"]["prompts"][0]["name"], "nfr_review")
+        txt = out[3]["result"]["content"][0]["text"]
+        self.assertIn("Recorded NM-RES-002", txt)
+        self.assertIn("REJECTED", txt)
+        kept = json.load(open(os.path.join(self.out, "agent-findings.json")))["reviews"]
+        self.assertEqual([r["check"] for r in kept], ["NM-RES-002"])
+        self.assertIn("items", out[4]["result"]["contents"][0]["text"])
+
+    def test_report_does_not_rewrite_agent_findings(self):
+        run("scan", self.repo, "--out", self.out)
+        line = open(os.path.join(self.repo, "docs", "design.md")).read().splitlines()[0]
+        af = os.path.join(self.out, "agent-findings.json")
+        json.dump({"reviews": [{"check": "NM-RES-002", "status": "fail", "confidence": "high", "file": "docs/design.md",
+                                "line": 1, "quote": line, "evidence": "x"}]}, open(af, "w"))
+        before = open(af).read()
+        run("report", "--out", self.out)
+        self.assertEqual(before, open(af).read())
+        self.assertTrue(os.path.exists(os.path.join(self.out, "verdict-state.json")))
+
 
 if __name__ == "__main__":
     unittest.main()

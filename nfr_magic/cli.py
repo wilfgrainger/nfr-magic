@@ -254,19 +254,18 @@ def merge(out, cfg, force=False):
     finding_ids = {f["id"] for r in doc["results"] for f in r["findings"]}
     accepted, errors = V.validate(reviews, set(by_id), root, finding_ids, node_ids)
     docs = doc["meta"].get("doc_files", [])
-    stale, changed = [], False
-    fresh = []
+    stale, fresh = [], []
+    state = V.load_state(out)
     for rv in accepted:
         fp = V.fingerprint(rv, root, docs, VERSION)
-        if rv.get("fingerprint") and rv["fingerprint"] != fp:
+        pinned = rv.get("fingerprint") or state.get(V.verdict_key(rv))
+        if pinned and pinned != fp:
             stale.append({"check": rv["check"], "message": "evidence changed since this verdict; re-review"})
             continue
-        if not rv.get("fingerprint"):
-            rv["fingerprint"] = fp
-            changed = True
+        state.setdefault(V.verdict_key(rv), fp)
         fresh.append(rv)
-    if changed and (not errors or force):
-        json.dump(raw, open(af, "w"), indent=1)
+    if not errors or force:
+        V.save_state(out, state)  # agent-findings.json is never rewritten
     assumed, warns = V.assumptions(cfg)
     for w in warns:
         print("warn: " + w, file=sys.stderr)
@@ -386,7 +385,11 @@ def summarise(doc, std, cat):
     for f in doc.get("external", []):
         sev[f["severity"]] += 1
     assessed = counts["pass"] + counts["partial"] + counts["fail"]
-    score = round(100 * (counts["pass"] + 0.5 * counts["partial"]) / assessed) if assessed else None
+    undecided = counts["needs_review"] + counts["not_found"] + counts["not_determinable"]
+    applicable = assessed + undecided
+    # undecided checks count as 0: a repo cannot score well by leaving checks unreviewed
+    score = round(100 * (counts["pass"] + 0.5 * counts["partial"]) / applicable) if applicable else None
+    decided_pct = round(100 * assessed / applicable) if applicable else None
     coverage = {}
     for s in doc["meta"]["standards"]:
         ctrl = {}
@@ -401,7 +404,13 @@ def summarise(doc, std, cat):
         relevant = len([w for w in worst.values() if w not in ("na",)])
         coverage[s] = {"controls": len(worst), "status": tally, "worst": worst,
                        "pct_pass": round(100 * ok / relevant) if relevant else None}
-    return {"checks": counts, "findings_by_severity": sev, "assessed": assessed, "score": score, "coverage": coverage}
+    prov = load_provenance()
+    sel = set(doc["meta"]["standards"])
+    used = [m for m in prov if m["standard"] in sel and m["check"] in {r["id"] for r in doc["results"]}]
+    reviewed = sum(1 for m in used if m.get("status") == "reviewed")
+    return {"checks": counts, "findings_by_severity": sev, "assessed": assessed, "applicable": applicable,
+            "undecided": undecided, "decided_pct": decided_pct, "score": score, "coverage": coverage,
+            "mappings": {"total": len(used), "reviewed": reviewed}}
 
 
 def finish(args, cfg):
@@ -411,7 +420,10 @@ def finish(args, cfg):
     print("NFR Magic %s  standards=%s" % (VERSION, ",".join(doc["meta"]["standards"])))
     print("checks: %s" % ", ".join("%s %d" % (k, v) for k, v in s["checks"].items() if v))
     print("open findings: %s" % ", ".join("%s %d" % (k, v) for k, v in s["findings_by_severity"].items() if v))
-    print("score: %s%%  (pass=1, partial=0.5 over %d assessed checks)" % (s["score"], s["assessed"]))
+    print("score: %s%%  (pass=1, partial=0.5, undecided=0 over %d applicable checks; %s%% decided)"
+          % (s["score"], s["applicable"], s["decided_pct"]))
+    if s["mappings"]["total"]:
+        print("mappings: %d of %d human-reviewed" % (s["mappings"]["reviewed"], s["mappings"]["total"]))
     print("outputs: %s/{report.md,report.html,matrix.csv,matrix.md,coverage.csv,results.sarif,findings.json,review-queue.json}" % args.out)
     return 0
 
@@ -573,8 +585,10 @@ def _remaining(out):
     ok, errors = V.validate(reviews, {r["id"] for r in doc["results"]}, root,
                             {f["id"] for r in doc["results"] for f in r["findings"]}, {n["id"] for n in arch["nodes"]})
     done, why = set(), {}
+    state = V.load_state(out)
     for rv in ok:
-        if rv.get("fingerprint") and rv["fingerprint"] != V.fingerprint(rv, root, docs, VERSION):
+        pinned = rv.get("fingerprint") or state.get(V.verdict_key(rv))
+        if pinned and pinned != V.fingerprint(rv, root, docs, VERSION):
             why[rv["check"]] = "stale: evidence changed since this verdict"
         else:
             done.add(rv["check"])
@@ -630,7 +644,7 @@ def run_summary(args):
     s = doc["summary"]
     fs = s["findings_by_severity"]
     blocking = sum(1 for r in doc["results"] for f in r["findings"] if f["status"] == "fail" and f["severity"] in ("critical", "high"))
-    print("Score %s%% · gate at high: %s · open: %s" % (s["score"], "FAIL (%d blocking)" % blocking if blocking else "PASS",
+    print("Score %s%% (%s%% of checks decided) · gate at high: %s · open: %s" % (s["score"], s.get("decided_pct"), "FAIL (%d blocking)" % blocking if blocking else "PASS",
           ", ".join("%d %s" % (fs[k], k) for k in SEV_ORDER if fs.get(k)) or "none"))
     print("Top risks:")
     for t in render.top_risks(doc, 3):

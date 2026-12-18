@@ -40,6 +40,31 @@ def fingerprint(rv, root, docs, catalogue_version):
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
+STATE = "verdict-state.json"
+
+
+def verdict_key(rv):
+    """Identifies one verdict by its content, so an edited verdict starts fresh."""
+    body = json.dumps({k: v for k, v in rv.items() if k != "fingerprint"}, sort_keys=True)
+    return "%s#%s" % (rv.get("check"), hashlib.sha256(body.encode()).hexdigest()[:12])
+
+
+def load_state(out):
+    p = os.path.join(out, STATE)
+    try:
+        return json.load(open(p, encoding="utf-8")).get("fingerprints", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(out, fps):
+    p = os.path.join(out, STATE)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"note": "Evidence fingerprints of accepted verdicts. Delete to re-pin.", "fingerprints": fps}, f, indent=1)
+    os.replace(tmp, p)
+
+
 def validate(reviews, selected, root, finding_ids, node_ids):
     """Return (accepted, errors). Each error is a dict with index, check and message."""
     ok, errors = [], []

@@ -420,7 +420,8 @@ $('gauge').innerHTML = `<svg width="132" height="132" viewBox="0 0 132 132" aria
   <circle cx="66" cy="66" r="${GR}" fill="none" stroke="${col(gcol)}" stroke-width="10" stroke-dasharray="${GC*ARC*pct/100} ${GC}" transform="rotate(135 66 66)" stroke-linecap="round" style="filter:drop-shadow(0 0 6px ${col(gcol)})"/>
   ${[0,25,50,75,100].map(t=>{const a=(135+270*t/100)*Math.PI/180;return `<line x1="${66+60*Math.cos(a)}" y1="${66+60*Math.sin(a)}" x2="${66+64*Math.cos(a)}" y2="${66+64*Math.sin(a)}" stroke="var(--edge)" stroke-width="1.5"/>`}).join('')}
 </svg><div><div class="big">${sc==null?'–':sc+'<span style="font-size:22px;color:var(--ink2)">%</span>'}</div>
-<div class="cap">Checks passing of ${D.summary.assessed} assessed</div>
+<div class="cap">Score over ${D.summary.applicable ?? D.summary.assessed} applicable checks · ${D.summary.decided_pct ?? '–'}% decided</div>
+<div class="cap" style="margin-top:2px">${D.summary.mappings ? `${D.summary.mappings.reviewed} of ${D.summary.mappings.total} control mappings human-reviewed` : ''}</div>
 <div class="cap" style="margin-top:2px">${esc(D.meta.files_scanned)} files · ${esc(D.meta.iac_resources)} IaC resources · ${esc(D.meta.docs)} docs</div></div>`;
 
 const fs = D.summary.findings_by_severity, fmax = Math.max(1,...['critical','high','medium','low'].map(k=>fs[k]||0));
