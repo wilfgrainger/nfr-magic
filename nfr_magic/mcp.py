@@ -10,6 +10,7 @@ does not check out is rejected with the reason, so the model can correct it.
 import contextlib, io, json, os, sys
 
 from . import __version__
+from .lock import out_lock
 
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 RESOURCES = {"queue": ("review-queue.json", "application/json", "Undecided review items"),
@@ -20,20 +21,9 @@ PROMPTS = [{"name": "nfr_review", "description": "Run a full NFR review of a fol
                           {"name": "standards", "description": "Packs or presets (default uk-fs)", "required": False}]}]
 
 
-@contextlib.contextmanager
 def _locked(out):
     """Serialise writers of agent-findings.json (parallel tool calls must not lose verdicts)."""
-    os.makedirs(out, exist_ok=True)
-    fh = open(os.path.join(out, ".lock"), "a+")
-    try:
-        try:
-            import fcntl
-            fcntl.flock(fh, fcntl.LOCK_EX)
-        except ImportError:  # Windows: single client in practice
-            pass
-        yield
-    finally:
-        fh.close()
+    return out_lock(out)
 
 
 def _write_json(path, obj):

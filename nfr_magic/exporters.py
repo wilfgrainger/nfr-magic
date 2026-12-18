@@ -5,7 +5,9 @@ Severity and Confidence under FindingProviderFields. Import with:
   aws securityhub batch-import-findings --findings file://securityhub-asff.json   (max 100 per call)
 OSCAL output is a minimal assessment-results document (OSCAL 1.1.2). Validate it with oscal-cli before relying on it.
 """
-import csv, json, os, uuid
+import json, os, uuid
+
+from .render import csv_writer
 
 SEV_LABEL = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW", "info": "INFORMATIONAL"}
 CONF = {"high": 90, "medium": 60, "low": 30, "agent": 60}
@@ -105,7 +107,7 @@ def export(doc, fmt, out, account="000000000000", region="eu-west-2"):
     else:
         p = os.path.join(out, "findings.csv")
         with open(p, "w", newline="", encoding="utf-8") as fh:
-            w = csv.writer(fh)
+            w = csv_writer(fh)
             w.writerow(["finding_id", "check", "severity", "status", "file", "line", "node", "message", "source", "confidence", "controls"])
             for r in doc["results"]:
                 for f in r["findings"]:

@@ -14,6 +14,7 @@ From a three-loop review (code read, real-repo runs, product). Every fix has a r
 - **Benchmark:** real-world corpus set and before/after counts on four public repos.
 - **Install:** the GitHub Action installs its own checkout; docs install from GitHub until a PyPI release.
 - **Static sites and edge platforms:** found by scanning a Cloudflare Pages PWA. `_headers`, netlify.toml and vercel.json count as security headers; wrangler, Netlify, Vercel, Fly, Render, App Engine, Firebase and Pulumi configs are reported as outside the detectors instead of "no IaC"; ignoring an error from close() or similar cleanup is a review item; Playwright or Testing Library accessibility assertions count as partial.
+- **Safe outputs:** CSV cells that start like a formula are defused; SARIF locations are percent-encoded URIs (checked against the SARIF 2.1.0 schema); UTF-16 and BOM files are read; one lock per output folder, so parallel scans, reports and verdict writes don't read half-written files.
 - **Hardening:** stress-tested on hostile files, ten public repos and fuzzed verdicts and MCP messages. Files not read (over 2 MB, broken links) are reported; symlinks never lead out of the repo; a missing path or unreadable plan exits cleanly; malformed verdicts are rejected, not crashes; the MCP server survives any input line. Fewer false positives on secret names, ARNs and hashes, docs examples, log message text, js-yaml, `def eval` and Lambda base images.
 
 ## 0.2.0 (2026-12-18)

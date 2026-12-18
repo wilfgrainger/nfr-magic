@@ -18,6 +18,7 @@ from . import __version__ as VERSION
 from . import detectors as D
 from . import render
 from . import archmap
+from .lock import out_lock
 from . import verdicts as V
 from . import importers
 
@@ -880,6 +881,9 @@ def cmd_bench(a):
     return 1 if prec < a.min_precision or rec < a.min_recall else 0
 
 
+WRITERS = ("scan", "ci", "diff", "report", "merge", "export")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="nfr-magic", description="NFR and compliance mapping for code, IaC and design docs")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -956,6 +960,9 @@ def main(argv=None):
     p = sub.add_parser("validate"); p.set_defaults(fn=run_validate)
     args = ap.parse_args(argv)
     try:
+        if args.cmd in WRITERS and getattr(args, "out", None):
+            with out_lock(args.out):
+                return args.fn(args)
         return args.fn(args)
     except BrokenPipeError:  # output piped into head and similar
         try:

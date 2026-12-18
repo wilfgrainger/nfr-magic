@@ -24,6 +24,18 @@ PLATFORM_FILES = {"wrangler.toml": "cloudflare-workers", "wrangler.json": "cloud
                   "app.yaml": "google-app-engine", "firebase.json": "firebase", "Pulumi.yaml": "pulumi"}
 
 
+def decode(raw):
+    """Text of a file: UTF-8 (BOM dropped), or UTF-16/32 when a BOM says so. Binary files read as empty."""
+    import codecs
+    for bom, enc in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"), (codecs.BOM_UTF16_LE, "utf-16"),
+                     (codecs.BOM_UTF16_BE, "utf-16")):
+        if raw.startswith(bom):
+            return raw.decode(enc, "replace")
+    if b"\0" in raw[:4096]:
+        return ""
+    return raw.decode("utf-8-sig", "replace")
+
+
 class PlanError(ValueError):
     pass
 
@@ -145,8 +157,7 @@ class Context:
                 if os.path.getsize(p) > MAX_BYTES:
                     self._text[rel] = ""
                 else:
-                    raw = open(p, "rb").read()
-                    self._text[rel] = "" if b"\0" in raw[:4096] else raw.decode("utf-8", "replace")
+                    self._text[rel] = decode(open(p, "rb").read())
             except OSError:
                 self._text[rel] = ""
         return self._text[rel]

@@ -135,7 +135,8 @@ def validate(reviews, selected, root, finding_ids, node_ids):
             elif os.path.getsize(p) > MAX_CITED_BYTES:
                 errs.append("cited file %r is too large to check (over %d MB)." % (rv["file"], MAX_CITED_BYTES // 1_000_000))
             else:
-                lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+                from .detectors import decode
+                lines = decode(open(p, "rb").read()).splitlines()
                 ln = rv.get("line")
                 if ln is not None:
                     try:

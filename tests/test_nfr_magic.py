@@ -430,6 +430,33 @@ class StressRegressions(Base):
         self.assertIn(status["NM-SEC-023"], ("pass", "partial"))
         self.assertEqual(doc["meta"]["out_of_scope"].get("cloudflare-workers"), 1)
 
+    def test_outputs_are_safe_for_spreadsheets_and_sarif(self):
+        got, doc = self._scan({"=evil.py": 'password = "=HYPERLINK(1)Zx9Qw8Er"\n', "sp ace/x.py": "x = eval(input())\n"})
+        run("export", "--out", self.out, "--format", "csv")
+        for name in ("findings.csv", "matrix.csv"):
+            for line in open(os.path.join(self.out, name), encoding="utf-8"):
+                self.assertNotIn(",=", line)
+                self.assertFalse(line.startswith("="))
+        uris = {l["physicalLocation"]["artifactLocation"]["uri"] for r in json.load(open(os.path.join(self.out, "results.sarif")))["runs"][0]["results"]
+                for l in r.get("locations", [])}
+        self.assertIn("sp%20ace/x.py", uris)
+        self.assertIn("%3Devil.py", uris)
+
+    def test_utf16_and_bom_files_are_read(self):
+        repo = os.path.join(self.tmp, "rw")
+        os.makedirs(repo, exist_ok=True)
+        open(os.path.join(repo, "u16.py"), "w", encoding="utf-16").write("z = eval(input())\n")
+        got, doc = self._scan({"bom.py": "\ufeffy = eval(input())\n"})
+        ev = {f["file"]: f["evidence"] for r in doc["results"] for f in r["findings"] if r["id"] == "NM-SEC-020"}
+        self.assertEqual(ev.get("bom.py"), "y = eval(input())")
+        self.assertIn("u16.py", ev)
+
+    def test_parallel_scans_into_one_folder(self):
+        procs = [subprocess.Popen([sys.executable, "-m", "nfr_magic", "scan", self.repo, "--out", self.out], cwd=ROOT,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(3)]
+        errs = [p.communicate(timeout=120)[1] for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0, 0, 0], errs)
+
     def test_mcp_survives_garbage(self):
         lines = ["[1,2]", "5", "null", "{bad", json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})]
         p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp"], input="\n".join(lines) + "\n",

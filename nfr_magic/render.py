@@ -1,11 +1,28 @@
 """Output writers: report.md, matrix.csv/.md, coverage.csv, results.sarif, report.html."""
 import csv, html, json, os
+from urllib.parse import quote
 
 SEV = ["critical", "high", "medium", "low", "info"]
 STATUS_LABEL = {"fail": "Fail", "needs_review": "Needs review", "not_found": "No evidence", "not_determinable": "Abstained", "partial": "Partial",
                 "pass": "Pass", "suppressed": "Suppressed", "na": "Not applicable"}
 STATUS_ICON = {"fail": "✗", "needs_review": "?", "not_found": "∅", "not_determinable": "⊘", "partial": "◐", "pass": "✓", "suppressed": "~", "na": "–"}
 
+
+
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+class csv_writer:
+    """csv.writer that defuses spreadsheet formulas: cells hold text from scanned files, and auditors open them in Excel."""
+    def __init__(self, fh):
+        self.w = csv.writer(fh)
+
+    def writerow(self, row):
+        self.w.writerow(["'" + x if isinstance(x, str) and x.startswith(FORMULA_START) else x for x in row])
+
+    def writerows(self, rows):
+        for r in rows:
+            self.writerow(r)
 
 def cite(std_meta, s, cid):
     """Version-prefixed control citation, e.g. owasp-asvs@5.0.0:V8.2."""
@@ -158,7 +175,7 @@ def write_matrix(doc, out):
     head = ["check_id", "title", "category", "severity", "status", "open_findings", "evidence", "assessed_by", "confidence",
             "mapping_provenance"] + ["%s@%s" % (s, std_meta[s].get("short_version", "")) for s in stds]
     with open(os.path.join(out, "matrix.csv"), "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv_writer(f)
         w.writerow(head)
         w.writerows(rows)
     L = ["# Traceability matrix: NFR checks to controls", "",
@@ -174,7 +191,7 @@ def write_coverage(doc, out):
     checks, std_meta, _ = _cat(doc)
     status = {r["id"]: r["status"] for r in doc["results"]}
     with open(os.path.join(out, "coverage.csv"), "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv_writer(f)
         w.writerow(["standard", "version", "control_id", "citation", "label", "worst_status", "checks", "mapping_status"])
         prov = {}
         for m in doc["catalogue"].get("provenance", []):
@@ -212,7 +229,7 @@ def write_sarif(doc, out):
                    "properties": {"security-severity": secsev[f["severity"]], "confidence": f.get("confidence"), "source": f.get("source")}}
             uri = f.get("file") or ("README.md" if "README.md" in root_files else None)
             if uri:
-                loc = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
+                loc = {"physicalLocation": {"artifactLocation": {"uri": quote(uri, safe="/")}}}  # a URI reference, per SARIF
                 if f.get("line"):
                     loc["physicalLocation"]["region"] = {"startLine": int(f["line"])}
                 res["locations"] = [loc]
