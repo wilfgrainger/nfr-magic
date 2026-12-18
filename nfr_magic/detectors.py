@@ -19,6 +19,11 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", 
 MAX_BYTES = 2_000_000
 
 
+PLATFORM_FILES = {"wrangler.toml": "cloudflare-workers", "wrangler.json": "cloudflare-workers", "wrangler.jsonc": "cloudflare-workers",
+                  "netlify.toml": "netlify", "vercel.json": "vercel", "fly.toml": "fly.io", "render.yaml": "render",
+                  "app.yaml": "google-app-engine", "firebase.json": "firebase", "Pulumi.yaml": "pulumi"}
+
+
 class PlanError(ValueError):
     pass
 
@@ -107,6 +112,9 @@ class Context:
             for m in re.finditer(r'^\s*resource\s+"((azurerm|google|azuread|oci|alicloud|kubernetes|helm)_)', self.text(f), re.M):
                 self.out_of_scope[m.group(2)] = self.out_of_scope.get(m.group(2), 0) + 1
         for f in self.files:
+            plat = PLATFORM_FILES.get(os.path.basename(f))
+            if plat:
+                self.out_of_scope[plat] = self.out_of_scope.get(plat, 0) + 1
             if f.endswith(".bicep") or (f.endswith(".json") and "deploymentTemplate.json" in self.text(f)[:400]):
                 self.out_of_scope["azure-arm/bicep"] = self.out_of_scope.get("azure-arm/bicep", 0) + 1
         self.parse_errors = []
@@ -841,7 +849,8 @@ def det_cors_wildcard(ctx):
     if not files:
         return [Hit("na")]
     hits = [Hit("fail", f, ln, line, "CORS allows any origin", "medium") for f, ln, line, _ in grep(ctx, files, p)]
-    headers = grep(ctx, ctx.code + ctx.tf + ctx.cfn, r"helmet|Talisman|Content-Security-Policy|SecurityHeaders|response_headers_policy|ResponseHeadersPolicy|Strict-Transport-Security")
+    host_cfg = [f for f in ctx.files if os.path.basename(f) in HOST_HEADER_FILES]
+    headers = grep(ctx, host_cfg + ctx.code + ctx.tf + ctx.cfn, r"helmet|Talisman|Content-Security-Policy|SecurityHeaders|response_headers_policy|ResponseHeadersPolicy|Strict-Transport-Security")
     if not hits and not headers and ctx.code:
         hits.append(Hit("needs_review", message="No security-header middleware or response headers policy found", confidence="low"))
     return hits or [Hit("pass", headers[0][0] if headers else None, headers[0][1] if headers else None,
@@ -858,6 +867,10 @@ def det_debug_enabled(ctx):
             for f, ln, line, _ in grep(ctx, files, p, flags=re.M)] or [Hit("pass", message="No debug flags found")]
 
 
+CLEANUP_CALL = (r"\.(close|abort|disconnect|terminate|cancel|destroy|dispose|release|unlink|unregister|removeChild|remove|"
+                r"revokeObjectURL|stop|shutdown|kill|unsubscribe|removeItem|clear)\(\s*\)\s*;?\s*\}?\s*(catch|$)")
+
+
 def det_swallowed_exceptions(ctx):
     if not ctx.code:
         return [Hit("na")]
@@ -867,9 +880,12 @@ def det_swallowed_exceptions(ctx):
     for f, ln, line, _ in grep(ctx, ctx.code, p, flags=re.M):
         # a named, narrow exception ignored on purpose (except ImportError: pass) is a judgement call, not a failure
         narrow = re.match(r"\s*except\s+\(?\s*(?!Exception\b|BaseException\b)[\w.]+", line)
-        hits.append(Hit("needs_review" if narrow else "fail", f, ln, line,
-                        "Specific exception ignored: confirm this is intended" if narrow else "Exception swallowed without handling",
-                        "medium", "low" if narrow else "medium"))
+        prev = ctx.lines(f)[1][ln - 2] if ln > 1 else ""
+        cleanup = re.search(CLEANUP_CALL, line + "\n" + prev)
+        msg = ("Error from cleanup ignored: usually intended, confirm" if cleanup else
+               "Specific exception ignored: confirm this is intended" if narrow else "Exception swallowed without handling")
+        hits.append(Hit("needs_review" if (narrow or cleanup) else "fail", f, ln, line, msg,
+                        "medium", "low" if (narrow or cleanup) else "medium"))
     return hits or [Hit("pass", message="No swallowed exceptions found")]
 
 
@@ -1061,6 +1077,9 @@ def _pipeline_text(ctx):
         "dependabot.yml", "dependabot.yaml", "renovate.json", "renovate.json5", ".renovaterc", ".renovaterc.json",
         ".pre-commit-config.yaml", ".snyk", "Makefile", "package.json", "lefthook.yml", ".gitleaks.toml")]
     return files, "\n".join(ctx.text(f) for f in files)
+
+
+HOST_HEADER_FILES = ("_headers", "netlify.toml", "vercel.json", "staticwebapp.config.json", "firebase.json")
 
 
 def _presence(ctx, pattern, label_ok, label_missing, sev="medium", na_when=None, missing_status="fail"):
@@ -1299,7 +1318,7 @@ def det_iac_present(ctx):
         hits.append(Hit("needs_review", f, None, why, "%d file(s) were not read (%s): review them separately"
                         % (len(ctx.skipped), ", ".join(sorted({w for _, w in ctx.skipped}))), "high", "low"))
     for kind, n in sorted(ctx.out_of_scope.items()):
-        hits.append(Hit("needs_review", message="%d %s resource(s) are outside nfr-magic's detectors: review them separately" % (n, kind),
+        hits.append(Hit("needs_review", message="%d %s resource(s) or config file(s) are outside nfr-magic's detectors: review them separately" % (n, kind),
                         confidence="high", severity="medium"))
     if hits:
         return hits
@@ -1483,8 +1502,16 @@ def _luhn(s):
 def det_a11y_tests(ctx):
     if not any(f.endswith((".tsx", ".jsx", ".vue", ".svelte", ".html")) for f in ctx.files):
         return [Hit("na", message="No front-end code")]
-    return _presence(ctx, r"axe-core|@axe-core|pa11y|lighthouse|jest-axe|cypress-axe|playwright.*axe",
-                     "Automated accessibility checks found", "No automated accessibility checks found", "medium")
+    found = _presence(ctx, r"axe-core|@axe-core|pa11y|lighthouse|jest-axe|cypress-axe|playwright.*axe",
+                      "Automated accessibility checks found", "No automated accessibility checks found", "medium")
+    if found[0]["status"] == "pass":
+        return found
+    tests = [f for f in ctx.code if is_test_path(f)]
+    m = grep(ctx, tests, r"getByRole\(|toHaveAccessibleName|toHaveAccessibleDescription|aria-\w+|contrast", skip_tests=False, per_file_limit=1)
+    if m:
+        return [Hit("partial", m[0][0], m[0][1], m[0][2][:80],
+                    "Tests assert accessibility (roles, ARIA or contrast) but no automated scanner such as axe runs", "high", "low")]
+    return found
 
 
 AI_PAT = (r"\b(openai|anthropic|bedrock-runtime|bedrock_runtime|BedrockRuntime|InvokeModel|converse\(|langchain|langgraph|llama_?index|"

@@ -417,6 +417,19 @@ class StressRegressions(Base):
             self.assertFalse(ok)
             self.assertTrue(errs)
 
+    def test_static_site_on_cloudflare(self):
+        """From scanning a Cloudflare Pages PWA with a Worker backend."""
+        got, doc = self._scan({"_headers": "/*\n  Content-Security-Policy: default-src 'none'\n", "index.html": "<p>x</p>\n",
+                               "live/wrangler.jsonc": '{"name": "w", "main": "src/index.js"}\n',
+                               "watch.js": "function f(){try{old.close();}catch(e){}}\n",
+                               "tests/a.spec.mjs": "await expect(page.getByRole('button')).toHaveAccessibleName('Go');\n"})
+        self.assertNotIn(("NM-SEC-025", "fail"), got)
+        self.assertIn(("NM-SEC-025", "needs_review"), got)
+        status = {r["id"]: r["status"] for r in doc["results"]}
+        self.assertNotEqual(status["NM-ACC-001"], "fail")
+        self.assertIn(status["NM-SEC-023"], ("pass", "partial"))
+        self.assertEqual(doc["meta"]["out_of_scope"].get("cloudflare-workers"), 1)
+
     def test_mcp_survives_garbage(self):
         lines = ["[1,2]", "5", "null", "{bad", json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})]
         p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp"], input="\n".join(lines) + "\n",
