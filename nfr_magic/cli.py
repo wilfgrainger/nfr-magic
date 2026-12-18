@@ -144,7 +144,10 @@ def run_scan(args):
     meta = {"tool": "nfr-magic", "version": VERSION, "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "root": root, "repo": os.path.basename(root), "commit": git_commit(root), "standards": stds, "inputs": inputs,
             "files_scanned": len(ctx.files), "iac_resources": len(ctx.resources), "docs": len(ctx.docs), "code_files": len(ctx.code),
-            "mode": "design" if design else "repo", "doc_files": ctx.docs[:200]}
+            "mode": "design" if design else "repo", "doc_files": ctx.docs[:200],
+            "parse_errors": [{"file": f, "error": e} for f, e in ctx.parse_errors]}
+    for f, e in ctx.parse_errors:
+        print("warn: could not parse %s (%s); its resources were skipped" % (f, e), file=sys.stderr)
     doc = {"meta": meta, "results": results, "external": external, "config": cfg}
     os.makedirs(args.out, exist_ok=True)
     derived = archmap.derive(ctx)
@@ -557,10 +560,28 @@ def run_verify(args):
 
 
 def _remaining(out):
+    """Undecided items. A check counts as decided only if its verdict is accepted and its evidence is unchanged;
+    rejected and stale verdicts go back to the front of the queue with the reason."""
     q = json.load(open(os.path.join(out, "review-queue.json")))
     af = os.path.join(out, "agent-findings.json")
-    done = {rv.get("check") for rv in (json.load(open(af)).get("reviews", []) if os.path.exists(af) else [])}
-    return [i for i in q["items"] if i["check"] not in done], len(q["items"])
+    reviews = json.load(open(af)).get("reviews", []) if os.path.exists(af) else []
+    doc = json.load(open(os.path.join(out, "scan.json")))
+    root, docs = doc["meta"]["root"], doc["meta"].get("doc_files", [])
+    arch = load_architecture(out, doc.get("config") or {})
+    ok, errors = V.validate(reviews, {r["id"] for r in doc["results"]}, root,
+                            {f["id"] for r in doc["results"] for f in r["findings"]}, {n["id"] for n in arch["nodes"]})
+    done, why = set(), {}
+    for rv in ok:
+        if rv.get("fingerprint") and rv["fingerprint"] != V.fingerprint(rv, root, docs, VERSION):
+            why[rv["check"]] = "stale: evidence changed since this verdict"
+        else:
+            done.add(rv["check"])
+    for e in errors:
+        if e.get("check") not in done:
+            why[e.get("check")] = "rejected: " + e["message"]
+    left = [dict(i, requeued=why[i["check"]]) if i["check"] in why else i for i in q["items"] if i["check"] not in done]
+    left.sort(key=lambda i: 0 if i.get("requeued") else 1)
+    return left, len(q["items"])
 
 
 def run_status(args):
@@ -580,6 +601,8 @@ def run_status(args):
     if left:
         i = left[0]
         print("Next item: %s %s [%s]" % (i["check"], i["title"], i["severity"]))
+        if i.get("requeued"):
+            print("  Re-queued (%s)" % i["requeued"])
         print("  Requirement: %s" % i["requirement"])
         print("  Verify: %s" % i["how_to_verify"])
         if i.get("evidence_found"):

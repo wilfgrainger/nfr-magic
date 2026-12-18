@@ -106,6 +106,52 @@ class Verdicts(Base):
         code, text = run("verify", "--out", self.out)
         self.assertEqual(code, 0, text)
 
+    def test_rejects_file_without_line_and_quote(self):
+        run("scan", self.repo, "--out", self.out)
+        self._write([{"check": "NM-RES-002", "status": "pass", "confidence": "high", "file": "README.md", "evidence": "looks fine"}])
+        code, text = run("verify", "--out", self.out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs line and quote", text)
+
+    def test_rejects_path_outside_root_with_shared_prefix(self):
+        run("scan", self.repo, "--out", self.out)
+        sib = self.repo + "-evil"
+        os.makedirs(sib)
+        open(os.path.join(sib, "f.md"), "w").write("a quote that exists only outside the root\n")
+        self._write([{"check": "NM-RES-002", "status": "pass", "confidence": "high", "file": "../repo-evil/f.md", "line": 1,
+                      "quote": "a quote that exists only outside the root", "evidence": "x"}])
+        code, text = run("verify", "--out", self.out)
+        self.assertIn("outside the reviewed folder", text)
+
+    def test_rejects_unknown_severity(self):
+        run("scan", self.repo, "--out", self.out)
+        self._write([{"check": "NM-RES-002", "status": "not_determinable", "confidence": "low", "rationale": "r", "severity": "severe"}])
+        code, text = run("verify", "--out", self.out)
+        self.assertIn("severity", text)
+
+    def test_stale_verdict_is_requeued(self):
+        run("scan", self.repo, "--out", self.out)
+        line = open(os.path.join(self.repo, "docs", "design.md")).read().splitlines()[0]
+        self._write([{"check": "NM-RES-002", "status": "fail", "confidence": "high", "file": "docs/design.md", "line": 1,
+                      "quote": line, "evidence": "x"}])
+        run("report", "--out", self.out)
+        code, text = run("status", "--out", self.out)
+        self.assertNotIn("NM-RES-002", text.split("Then:")[0])
+        with open(os.path.join(self.repo, "docs", "design.md"), "a") as f:
+            f.write("\nchanged\n")
+        code, text = run("status", "--out", self.out)
+        self.assertIn("Next item: NM-RES-002", text)
+        self.assertIn("stale", text)
+
+
+class CloudFormationYaml(Base):
+    def test_unquoted_template_version_date(self):
+        open(os.path.join(self.repo, "stack.yaml"), "w").write(
+            "AWSTemplateFormatVersion: 2010-09-09\nResources:\n  Db:\n    Type: AWS::RDS::DBInstance\n"
+            "    Properties:\n      PubliclyAccessible: true\n")
+        code, text = run("scan", self.repo, "--out", self.out)
+        self.assertEqual(code, 0, text)
+
 
 class Importers(unittest.TestCase):
     def test_checkov_and_gitleaks(self):

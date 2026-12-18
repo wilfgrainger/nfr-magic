@@ -12,6 +12,8 @@ import datetime, hashlib, json, os, re
 
 STATUSES = ("pass", "fail", "partial", "na", "not_determinable")
 CONFIDENCE = ("high", "medium", "low")
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+MIN_QUOTE = 12  # word characters; a quote short enough to match anywhere proves nothing
 
 
 def _norm(s):
@@ -59,11 +61,19 @@ def validate(reviews, selected, root, finding_ids, node_ids):
                             "for evidence held elsewhere (e.g. 'IdP policy MFA-Admins, screenshot 2026-12-01')." % st)
             if not (rv.get("evidence") or rv.get("quote")):
                 errs.append("evidence is required: say what the cited material shows.")
+            if rv.get("file") and (rv.get("line") is None or len(re.sub(r"\W", "", rv.get("quote") or "")) < MIN_QUOTE):
+                errs.append("a %s verdict that cites a file needs line and quote: copy at least %d characters of the "
+                            "exact text at that line, so the evidence can be checked." % (st, MIN_QUOTE))
+        if rv.get("severity") is not None and str(rv["severity"]).lower() not in SEVERITIES:
+            errs.append("severity %r is not one of %s." % (rv["severity"], ", ".join(SEVERITIES)))
+        elif rv.get("severity") is not None:
+            rv["severity"] = str(rv["severity"]).lower()
         if st in ("na", "not_determinable") and not rv.get("rationale"):
             errs.append("rationale is required for %s: say why it does not apply, or what evidence is missing." % st)
         if rv.get("file"):
-            p = os.path.normpath(os.path.join(root, rv["file"]))
-            if not p.startswith(os.path.normpath(root)):
+            real_root = os.path.realpath(root)
+            p = os.path.realpath(os.path.join(root, rv["file"]))
+            if os.path.commonpath([real_root, p]) != real_root:
                 errs.append("file %r is outside the reviewed folder." % rv["file"])
             elif not os.path.isfile(p):
                 errs.append("cited file %r does not exist in the reviewed folder. Cite a real path relative to the root." % rv["file"])

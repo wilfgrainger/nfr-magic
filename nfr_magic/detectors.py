@@ -70,8 +70,12 @@ class Context:
         self.resources = []
         for f in self.tf:
             self.resources += parse_tf(f, self.text(f))
+        self.parse_errors = []
         for f in self.cfn:
-            self.resources += parse_cfn(f, self.text(f))
+            try:
+                self.resources += parse_cfn(f, self.text(f))
+            except Exception as e:  # one unreadable template must not stop the review
+                self.parse_errors.append((f, str(e)))
         self.text_files = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT | CONFIG_EXT | DOC_EXT
                            or f.endswith((".tf", ".tfvars", ".sh", ".ps1", ".txt")) or f in self.dockerfiles
                            or os.path.basename(f).startswith(".env")]
@@ -267,7 +271,7 @@ def parse_cfn(f, text):
             idx = text.find(name)
             out.append({"kind": "cfn", "type": str(r.get("Type", "")), "name": name, "file": f,
                         "line": line_of(text, idx) if idx >= 0 else 1, "props": r.get("Properties") or {},
-                        "deletion_policy": r.get("DeletionPolicy"), "text": json.dumps(r)})
+                        "deletion_policy": r.get("DeletionPolicy"), "text": json.dumps(r, default=str)})
         return out
     # fallback: indentation-based extraction of YAML resources (no PyYAML)
     for m in re.finditer(r"^( {2,4})([A-Za-z0-9]+):\s*\n\1\s+Type:\s*['\"]?(AWS::[\w:]+)", text, re.M):
