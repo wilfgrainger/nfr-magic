@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (2026-12-18)
+
+From a three-loop review (code read, real-repo runs, product). Every fix has a regression test.
+
+- **Fixed:** scan crash on CloudFormation YAML with unquoted dates when PyYAML is installed.
+- **Trust:** pass, fail and partial verdicts that cite a file need a line and a quote of 12+ characters; path containment uses realpath; severity is validated; stale and rejected verdicts return to the front of the queue; `report` no longer rewrites agent-findings.json (fingerprints live in verdict-state.json).
+- **Accuracy:** credentials judged on the value; test-fixture secrets are review items; IAM Deny guardrails no longer flagged; `model.eval()` no longer flagged; resource links need real references; values set by variables are review items; unexpanded modules and non-AWS IaC are reported. django went from 404 to 56 open findings, juice-shop from 339 to 95.
+- **New:** `--tf-plan` (terraform show -json), Kubernetes pack, `diff` and `ci --base` (gate on new findings, sticky PR comment), `init`, `doctor`, `--json` output, Claude Code plugin (command, skill, verifier agent, MCP, pre-push gate).
+- **MCP:** protocol negotiation, resource templates, `nfr_review` prompt, batch verdicts, atomic locked writes.
+- **Score:** undecided checks count as 0, and the report shows % decided and how many control mappings a person has reviewed.
+- **Speed:** linear architecture derivation and cached line offsets (aws-cloudformation-templates: 173 s to 3 s).
+- **Benchmark:** real-world corpus set and before/after counts on four public repos.
+- **Install:** the GitHub Action installs its own checkout; docs install from GitHub until a PyPI release.
+
 ## 0.2.0 (2026-12-18)
 
 - Renamed from Bulwark to nfr-magic. Licence changed to Apache-2.0; ASVS text separated under CC BY-SA 4.0.

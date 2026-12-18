@@ -1,0 +1,13 @@
+{
+  "name": "nfr-magic",
+  "owner": {"name": "wilfgrainger", "url": "https://github.com/wilfgrainger"},
+  "metadata": {"description": "nfr-magic for Claude Code"},
+  "plugins": [
+    {
+      "name": "nfr-magic",
+      "source": "./claude-plugin",
+      "description": "NFR and compliance review with cited evidence, an independent verifier agent and a pre-push gate.",
+      "version": "0.3.0"
+    }
+  ]
+}

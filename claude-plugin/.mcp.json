@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nfr-magic": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]
+    }
+  }
+}

@@ -269,6 +269,22 @@ class CliDx(Base):
         self.assertIn("decided_pct", sm)
 
 
+class Plugin(unittest.TestCase):
+    def test_manifests_parse_and_point_at_real_files(self):
+        pdir = os.path.join(ROOT, "claude-plugin")
+        man = json.load(open(os.path.join(pdir, ".claude-plugin", "plugin.json")))
+        from nfr_magic import __version__
+        self.assertEqual(man["version"], __version__)
+        mk = json.load(open(os.path.join(ROOT, ".claude-plugin", "marketplace.json")))
+        self.assertEqual(mk["plugins"][0]["source"], "./claude-plugin")
+        json.load(open(os.path.join(pdir, ".mcp.json")))
+        hooks = json.load(open(os.path.join(pdir, "hooks", "hooks.json")))
+        self.assertIn("PreToolUse", hooks["hooks"])
+        for f in ("commands/nfr-review.md", "agents/nfr-verifier.md", "skills/nfr-review/SKILL.md", "hooks/pre-push-gate.sh"):
+            self.assertTrue(os.path.exists(os.path.join(pdir, f)), f)
+        self.assertTrue(os.access(os.path.join(pdir, "hooks", "pre-push-gate.sh"), os.X_OK))
+
+
 class Importers(unittest.TestCase):
     def test_checkov_and_gitleaks(self):
         tmp = tempfile.mkdtemp()
