@@ -325,7 +325,7 @@ def _yaml_loader():
             return {"Fn::" + suffix: loader.construct_sequence(node, deep=True)}
         return {"Fn::" + suffix: loader.construct_mapping(node, deep=True)}
     L.add_multi_constructor("!", _tag)
-    return lambda t: yaml.load(t, Loader=L)
+    return lambda t: yaml.load(t, Loader=L)  # nosec B506: L subclasses SafeLoader (CloudFormation tags only)
 
 
 _YAML = _yaml_loader()

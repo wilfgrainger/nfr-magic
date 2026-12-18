@@ -12,7 +12,7 @@ Usage (all commands accept --help):
   nfr_magic.py validate                            catalogue integrity check
 Standard library only. Python 3.9+.
 """
-import argparse, csv, datetime, fnmatch, glob, hashlib, json, os, re, subprocess, sys
+import argparse, csv, datetime, fnmatch, hashlib, json, os, re, subprocess, sys
 
 from . import __version__ as VERSION
 from . import detectors as D
@@ -64,7 +64,7 @@ def load_config(root, path=None):
 def fid(check, h):
     """Stable across line moves: check + file + what was found, not the line number."""
     raw = "%s|%s|%s|%s" % (check, h.get("file"), h.get("message") or h.get("rationale"), h.get("evidence") or h.get("quote"))
-    return "%s#%s" % (check, hashlib.sha1(raw.encode()).hexdigest()[:8])
+    return "%s#%s" % (check, hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()[:8])
 
 
 def check_selected(c, stds):
@@ -725,7 +725,6 @@ def run_arch(args):
     sp = os.path.join(args.out, "scan.json")
     cfg = json.load(open(sp)).get("config", {}) if os.path.exists(sp) else {}
     arch = load_architecture(args.out, cfg)
-    lanes = dict(archmap.LANES)
     print("%s: %d components, %d flows" % (arch.get("title") or "Architecture", len(arch["nodes"]), len(arch["edges"])))
     for lid, label in archmap.LANES:
         ns = [n for n in arch["nodes"] if n.get("tier") == lid]

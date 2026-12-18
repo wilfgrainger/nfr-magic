@@ -14,7 +14,7 @@ def run(corpus, write=None):
     exp = json.load(open(os.path.join(corpus, "expected.json")))
     per = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
     by_set = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
-    rows, misses = [], []
+    misses = []
     with tempfile.TemporaryDirectory() as tmp:
         for case, spec in sorted(exp["cases"].items()):
             out = os.path.join(tmp, case)

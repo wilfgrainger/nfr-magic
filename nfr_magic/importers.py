@@ -64,7 +64,7 @@ def _map(blob, cwes, cwe_to_check, available):
 
 def _item(tool, rule, title, msg, sev, path, line, cwes, cwe_top10):
     loc = json.dumps([tool, rule, path, line, msg[:80] if msg else ""], sort_keys=True)
-    return {"id": "X-%s#%s" % (re.sub(r"[^a-z0-9]+", "", tool.lower())[:12], hashlib.sha1(loc.encode()).hexdigest()[:8]),
+    return {"id": "X-%s#%s" % (re.sub(r"[^a-z0-9]+", "", tool.lower())[:12], hashlib.sha1(loc.encode(), usedforsecurity=False).hexdigest()[:8]),
             "status": "fail", "severity": sev, "file": path, "line": line, "evidence": rule,
             "message": "[%s] %s%s" % (tool, title or rule, (": " + msg[:200]) if msg and msg != title else ""),
             "confidence": "high", "source": "import:" + tool, "cwes": ["CWE-" + c for c in cwes],
