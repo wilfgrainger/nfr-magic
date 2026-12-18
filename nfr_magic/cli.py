@@ -495,6 +495,11 @@ def run_gate(args):
     for f in doc.get("external", []):
         if SEV_RANK[f["severity"]] <= th:
             blocking.append(("EXTERNAL", f))
+    if getattr(args, "json", False):
+        print(json.dumps({"passed": not blocking, "fail_on": args.fail_on, "blocking": [
+            {"check": c, "severity": f["severity"], "file": f.get("file"), "line": f.get("line"), "message": f.get("message")}
+            for c, f in blocking]}, indent=1))
+        return 1 if blocking else 0
     if blocking:
         print("GATE FAILED: %d blocking item(s) at or above %s" % (len(blocking), args.fail_on))
         for cid, f in blocking[:50]:
@@ -645,9 +650,14 @@ def run_status(args):
     """Where the review stands and the exact next step."""
     out = args.out
     if not os.path.exists(os.path.join(out, "scan.json")):
-        print("No scan yet.\nNext: nfr-magic scan <path> --standards uk-fs --out %s" % out)
+        _emit(args, {"scanned": False, "next": "nfr-magic scan <path> --standards uk-fs --out %s" % out},
+              lambda d: "No scan yet.\nNext: " + d["next"])
         return 0
     left, total = _remaining(out)
+    if getattr(args, "json", False):
+        print(json.dumps({"scanned": True, "total": total, "decided": total - len(left), "left": len(left),
+                          "next": left[0] if left else None, "then": [x["check"] for x in left[1:8]]}, indent=1))
+        return 0
     has_arch = os.path.exists(os.path.join(out, "architecture.json"))
     mode = json.load(open(os.path.join(out, "scan.json")))["meta"].get("mode")
     print("Review queue: %d of %d decided, %d left." % (total - len(left), total, len(left)))
@@ -685,6 +695,13 @@ def run_summary(args):
     s = doc["summary"]
     fs = s["findings_by_severity"]
     blocking = sum(1 for r in doc["results"] for f in r["findings"] if f["status"] == "fail" and f["severity"] in ("critical", "high"))
+    if getattr(args, "json", False):
+        print(json.dumps({"score": s["score"], "decided_pct": s.get("decided_pct"), "open": fs, "blocking_at_high": blocking,
+                          "top_risks": [{"node": t["node"]["label"], "title": t["title"], "worst": t["worst"], "open": t["count"]}
+                                        for t in render.top_risks(doc, 3)],
+                          "stale": doc.get("review_state", {}).get("stale", []),
+                          "report": os.path.join(args.out, "report.html")}, indent=1))
+        return 0
     print("Score %s%% (%s%% of checks decided) · gate at high: %s · open: %s" % (s["score"], s.get("decided_pct"), "FAIL (%d blocking)" % blocking if blocking else "PASS",
           ", ".join("%d %s" % (fs[k], k) for k in SEV_ORDER if fs.get(k)) or "none"))
     print("Top risks:")
@@ -761,6 +778,91 @@ def run_validate(args):
     return 1 if errs else 0
 
 
+WORKFLOW = """name: nfr-magic
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+  security-events: write   # SARIF upload
+  pull-requests: write     # sticky PR comment
+jobs:
+  nfr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: wilfgrainger/nfr-magic@main  # replace main with a release commit SHA
+        with:
+          standards: %(standards)s
+          fail-on: %(fail_on)s
+"""
+
+GITLAB = """include:
+  - remote: https://raw.githubusercontent.com/wilfgrainger/nfr-magic/main/ci-templates/gitlab-ci.yml
+variables:
+  NFR_STANDARDS: %(standards)s
+  NFR_FAIL_ON: %(fail_on)s
+"""
+
+
+def run_init(args):
+    """Write .nfr-magic.json and, optionally, a CI workflow. Never overwrites without --force."""
+    root = os.path.abspath(args.path)
+    std, _, _ = load_catalogue()
+    resolve_standards(args.standards, std)  # fail early on a typo
+    cfg = {"standards": args.standards, "inputs": args.inputs, "ignore": args.ignore or ["**/node_modules/**", "**/dist/**"],
+           "suppress": [], "assume": []}
+    written = []
+
+    def put(rel, text):
+        p = os.path.join(root, rel)
+        if os.path.exists(p) and not args.force:
+            print("skip %s (exists; --force to overwrite)" % rel, file=sys.stderr)
+            return
+        os.makedirs(os.path.dirname(p) or root, exist_ok=True)
+        open(p, "w", encoding="utf-8").write(text)
+        written.append(rel)
+    put(".nfr-magic.json", json.dumps(cfg, indent=2) + "\n")
+    vals = {"standards": args.standards, "fail_on": args.fail_on}
+    if args.ci == "github":
+        put(".github/workflows/nfr-magic.yml", WORKFLOW % vals)
+    elif args.ci == "gitlab":
+        put(".gitlab/nfr-magic.yml", GITLAB % vals)
+    gi = os.path.join(root, ".gitignore")
+    if os.path.exists(gi) and ".nfr-magic/" not in open(gi, encoding="utf-8").read():
+        open(gi, "a", encoding="utf-8").write("\n.nfr-magic/\n")
+        written.append(".gitignore (added .nfr-magic/)")
+    _emit(args, {"written": written}, lambda d: "\n".join("wrote %s" % w for w in d["written"]) +
+          "\nNext: nfr-magic ci . --base origin/main")
+    return 0
+
+
+def run_doctor(args):
+    """Check what this machine can use."""
+    import shutil
+    checks = [("python", sys.version.split()[0], sys.version_info >= (3, 9)),
+              ("nfr-magic", VERSION, True)]
+    try:
+        import yaml  # noqa: F401
+        checks.append(("PyYAML (CloudFormation YAML)", getattr(yaml, "__version__", "yes"), True))
+    except Exception:
+        checks.append(("PyYAML (CloudFormation YAML)", "missing: regex fallback, fewer properties read", False))
+    for tool, why in (("git", "commit in reports, --base"), ("terraform", "--tf-plan"), ("helm", "render charts for the Kubernetes pack")):
+        p = shutil.which(tool)
+        checks.append(("%s (%s)" % (tool, why), p or "not found", bool(p)))
+    rc = run_validate(argparse.Namespace()) if not getattr(args, "json", False) else 0
+    _emit(args, {"checks": [{"name": n, "value": v, "ok": ok} for n, v, ok in checks]},
+          lambda d: "\n".join("%s %-42s %s" % ("ok  " if c["ok"] else "warn", c["name"], c["value"]) for c in d["checks"]))
+    return rc
+
+
+def _emit(args, data, text):
+    """Print JSON for agents (--json) or text for people."""
+    if getattr(args, "json", False):
+        print(json.dumps(data, indent=1, default=str))
+    else:
+        print(text(data))
+
+
 def cmd_bench(a):
     from . import bench
     if not os.path.exists(os.path.join(a.corpus, "expected.json")):
@@ -808,10 +910,17 @@ def main(argv=None):
     p = sub.add_parser("report"); p.add_argument("--out", default=".nfr-magic"); p.add_argument("--config")
     p.add_argument("--architecture"); p.add_argument("--reviews"); p.add_argument("--force", action="store_true")
     p.set_defaults(fn=run_report)
-    p = sub.add_parser("gate"); p.add_argument("--out", default=".nfr-magic")
+    p = sub.add_parser("gate"); p.add_argument("--out", default=".nfr-magic"); p.add_argument("--json", action="store_true")
     p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4]); p.add_argument("--strict", action="store_true")
     baseline_args(p)
     p.set_defaults(fn=run_gate)
+    p = sub.add_parser("init", help="write .nfr-magic.json and a CI workflow")
+    p.add_argument("path", nargs="?", default="."); p.add_argument("--standards", default="uk-fs")
+    p.add_argument("--inputs", default="code,iac,docs"); p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4])
+    p.add_argument("--ci", choices=["github", "gitlab", "none"], default="github"); p.add_argument("--ignore", nargs="*")
+    p.add_argument("--force", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=run_init)
+    p = sub.add_parser("doctor", help="check Python, optional tools and the catalogue")
+    p.add_argument("--json", action="store_true"); p.set_defaults(fn=run_doctor)
     p = sub.add_parser("standards"); p.set_defaults(fn=run_standards)
     p = sub.add_parser("checks"); p.add_argument("--standards"); p.set_defaults(fn=run_checks)
     p = sub.add_parser("explain"); p.add_argument("check"); p.add_argument("--standards"); p.set_defaults(fn=run_explain)
@@ -820,8 +929,10 @@ def main(argv=None):
     p = sub.add_parser("verify", help="check agent-findings.json evidence without rendering"); p.add_argument("--out", default=".nfr-magic")
     p.set_defaults(fn=run_verify)
     p = sub.add_parser("status", help="progress and the exact next step"); p.add_argument("--out", default=".nfr-magic")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(fn=run_status)
     p = sub.add_parser("summary", help="the short reply to give the user"); p.add_argument("--out", default=".nfr-magic")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(fn=run_summary)
     p = sub.add_parser("arch", help="print the architecture model for confirmation"); p.add_argument("--out", default=".nfr-magic")
     p.add_argument("--all", action="store_true", help="include static dependencies"); p.set_defaults(fn=run_arch)

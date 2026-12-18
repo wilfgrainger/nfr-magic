@@ -7,6 +7,18 @@ from nfr_magic.cli import main  # noqa: E402
 from nfr_magic import importers, verdicts  # noqa: E402
 
 
+def runj(*argv):
+    """Run with --json and parse stdout only (stderr carries warnings)."""
+    buf = io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            code = main(list(argv) + ["--json"]) or 0
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1
+    return code, json.loads(buf.getvalue())
+
+
 def run(*argv):
     buf = io.StringIO()
     code = 0
@@ -234,6 +246,27 @@ class Diff(Base):
         code, text = run("diff", "--out", self.out, "--baseline", base)
         self.assertEqual(code, 0, text)
         self.assertIn("0 new", text)
+
+
+class CliDx(Base):
+    def test_init_writes_config_and_workflow_once(self):
+        code, d = runj("init", self.repo)
+        self.assertEqual(code, 0)
+        self.assertIn(".github/workflows/nfr-magic.yml", d["written"])
+        cfg = json.load(open(os.path.join(self.repo, ".nfr-magic.json")))
+        self.assertEqual(cfg["standards"], "uk-fs")
+        self.assertEqual(runj("init", self.repo)[1]["written"], [])
+
+    def test_json_status_summary_gate(self):
+        run("scan", self.repo, "--out", self.out)
+        st = runj("status", "--out", self.out)[1]
+        self.assertEqual(st["decided"], 0)
+        self.assertTrue(st["next"]["check"])
+        code, g = runj("gate", "--out", self.out)
+        self.assertEqual(code, 1)
+        self.assertFalse(g["passed"])
+        sm = runj("summary", "--out", self.out)[1]
+        self.assertIn("decided_pct", sm)
 
 
 class Importers(unittest.TestCase):
