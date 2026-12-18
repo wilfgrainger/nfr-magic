@@ -79,7 +79,7 @@ def run_scan(args):
     stds = resolve_standards(args.standards or cfg.get("standards"), std)
     inputs = [x.strip() for x in (args.inputs or cfg.get("inputs") or "code,iac,docs").split(",")]
     ignore = list(cfg.get("ignore", [])) + list(args.ignore or [])
-    ctx = D.Context(root, [x for x in inputs if x != "design"] or ["docs"], ignore)
+    ctx = D.Context(root, [x for x in inputs if x != "design"] or ["docs"], ignore, tf_plan=getattr(args, "tf_plan", None))
     design = "design" in inputs or ("docs" in inputs and not ctx.code and not ctx.has_iac() and bool(ctx.docs))
     if design:
         inputs = sorted(set(inputs) - {"design"} | {"docs"})
@@ -145,7 +145,9 @@ def run_scan(args):
             "root": root, "repo": os.path.basename(root), "commit": git_commit(root), "standards": stds, "inputs": inputs,
             "files_scanned": len(ctx.files), "iac_resources": len(ctx.resources), "docs": len(ctx.docs), "code_files": len(ctx.code),
             "mode": "design" if design else "repo", "doc_files": ctx.docs[:200],
-            "parse_errors": [{"file": f, "error": e} for f, e in ctx.parse_errors]}
+            "parse_errors": [{"file": f, "error": e} for f, e in ctx.parse_errors],
+            "tf_plan": bool(getattr(args, "tf_plan", None)), "tf_modules_unexpanded": len(ctx.tf_modules),
+            "out_of_scope": ctx.out_of_scope}
     for f, e in ctx.parse_errors:
         print("warn: could not parse %s (%s); its resources were skipped" % (f, e), file=sys.stderr)
     doc = {"meta": meta, "results": results, "external": external, "config": cfg}
@@ -729,6 +731,7 @@ def main(argv=None):
         p.add_argument("--sarif-in", nargs="*", help="SARIF files from other scanners to map (globs allowed)")
         p.add_argument("--import", dest="import_", nargs="*", help="scanner output to map: SARIF, Checkov, Trivy, Prowler OCSF, Semgrep, gitleaks, OSV-Scanner JSON")
         p.add_argument("--ignore", nargs="*", help="path globs to skip")
+        p.add_argument("--tf-plan", help="`terraform show -json plan.out` output: resolved values, modules expanded")
         p.add_argument("--architecture", help="authored architecture JSON to merge into the map (default OUT/architecture.json)")
         p.add_argument("--reviews", help="agent-findings.json to apply (default OUT/agent-findings.json)")
         p.add_argument("--force", action="store_true", help="render even if some verdicts are rejected (they are left out)")

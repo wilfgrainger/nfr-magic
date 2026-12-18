@@ -5,7 +5,7 @@ heuristics: they favour clear evidence (file and line) and say how confident the
 Anything they cannot decide is returned as needs_review for the agent.
 Standard library only.
 """
-import fnmatch, json, os, re
+import bisect, fnmatch, json, os, re
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", ".terraform", ".nfr-magic",
              "vendor", "target", ".next", "coverage", ".idea", ".vscode", ".tox", ".mypy_cache", ".pytest_cache",
@@ -41,11 +41,13 @@ def _is_nfr_magic_dir(p):
 
 
 class Context:
-    def __init__(self, root, inputs, ignore=()):
+    def __init__(self, root, inputs, ignore=(), tf_plan=None):
         self.root = os.path.abspath(root)
+        self.tf_plan = tf_plan
         self.inputs = set(inputs)
         self.ignore = list(ignore)
         self._text = {}
+        self._lines = {}
         self.files = []
         for d, dirs, fs in os.walk(self.root):
             dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not _is_nfr_magic_dir(os.path.join(d, x)))
@@ -68,8 +70,23 @@ class Context:
         self.tf = [f for f in self.files if f.endswith(".tf")]
         self.cfn = [f for f in self.files if self._is_cfn(f)]
         self.resources = []
+        self.tf_modules = []
+        if tf_plan:  # resolved values with modules expanded: replaces the regex parse of .tf files
+            rel = os.path.relpath(os.path.abspath(tf_plan), self.root).replace("\\", "/")
+            self.resources += parse_tf_plan(rel if not rel.startswith("..") else tf_plan, open(tf_plan, encoding="utf-8").read())
+        else:
+            for f in self.tf:
+                t = self.text(f)
+                self.resources += parse_tf(f, t)
+                self.tf_modules += [(f, line_of(t, m.start()), m.group(1)) for m in re.finditer(r'^\s*module\s+"([^"]+)"\s*\{', t, re.M)]
+        # IaC this tool does not read, so silence is not mistaken for a pass
+        self.out_of_scope = {}
         for f in self.tf:
-            self.resources += parse_tf(f, self.text(f))
+            for m in re.finditer(r'^\s*resource\s+"((azurerm|google|azuread|oci|alicloud|kubernetes|helm)_)', self.text(f), re.M):
+                self.out_of_scope[m.group(2)] = self.out_of_scope.get(m.group(2), 0) + 1
+        for f in self.files:
+            if f.endswith(".bicep") or (f.endswith(".json") and "deploymentTemplate.json" in self.text(f)[:400]):
+                self.out_of_scope["azure-arm/bicep"] = self.out_of_scope.get("azure-arm/bicep", 0) + 1
         self.parse_errors = []
         for f in self.cfn:
             try:
@@ -79,6 +96,13 @@ class Context:
         self.text_files = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT | CONFIG_EXT | DOC_EXT
                            or f.endswith((".tf", ".tfvars", ".sh", ".ps1", ".txt")) or f in self.dockerfiles
                            or os.path.basename(f).startswith(".env")]
+
+    def lines(self, rel):
+        """(newline offsets, split lines) for a file, computed once."""
+        if rel not in self._lines:
+            t = self.text(rel)
+            self._lines[rel] = ([i for i, c in enumerate(t) if c == "\n"], t.splitlines())
+        return self._lines[rel]
 
     def text(self, rel):
         if rel not in self._text:
@@ -122,12 +146,15 @@ def grep(ctx, files, pattern, flags=re.I, skip_tests=True, per_file_limit=20):
         if "nfr-magic: ignore-file" in t[:600]:
             continue
         n, seen = 0, set()
+        offs, lines = None, None
         for m in rx.finditer(t):
-            ln = line_of(t, m.start())
+            if offs is None:
+                offs, lines = ctx.lines(f)
+            ln = bisect.bisect_left(offs, m.start()) + 1
             if ln in seen:
                 continue
             seen.add(ln)
-            line = t.splitlines()[ln - 1] if t else ""
+            line = lines[ln - 1] if ln <= len(lines) else ""
             if re.search(r"nfr-magic:\s*ignore", line):
                 continue
             out.append((f, ln, line.strip()[:200], m))
@@ -212,6 +239,53 @@ def parse_tf(f, text):
         out.append({"kind": "tf", "block": m.group(1), "tftype": m.group(2),
                     "type": TF_TO_CFN.get(m.group(2), m.group(2)), "name": m.group(3), "file": f,
                     "line": line_of(text, m.start()), "end": line_of(text, end), "props": None, "text": body})
+    return out
+
+
+def _hcl(values, ind="  "):
+    """Render planned values as HCL-like text so the existing Terraform detectors read them unchanged."""
+    out = []
+    for k, v in sorted((values or {}).items()):
+        if v is None:
+            continue
+        if isinstance(v, bool):
+            out.append('%s%s = %s' % (ind, k, "true" if v else "false"))
+        elif isinstance(v, (int, float)):
+            out.append('%s%s = %s' % (ind, k, v))
+        elif isinstance(v, str):
+            if v.lstrip().startswith("{") and '"Statement"' in v:  # IAM policy JSON
+                out.append('%s%s = <<POLICY\n%s\nPOLICY' % (ind, k, json.dumps(json.loads(v), indent=1)))
+            else:
+                out.append('%s%s = "%s"' % (ind, k, v.replace('"', '\\"')))
+        elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+            for x in v:
+                out.append("%s%s {\n%s\n%s}" % (ind, k, _hcl(x, ind + "  "), ind))
+        elif isinstance(v, list):
+            out.append('%s%s = %s' % (ind, k, json.dumps(v)))
+        elif isinstance(v, dict):
+            out.append('%s%s = %s' % (ind, k, json.dumps(v)))
+    return "\n".join(out)
+
+
+def parse_tf_plan(f, text):
+    """Resources from `terraform show -json plan.out` (planned_values, child modules included)."""
+    doc = json.loads(text)
+    mods = [(doc.get("planned_values") or doc.get("values") or {}).get("root_module") or {}]
+    out = []
+    while mods:
+        m = mods.pop()
+        mods += m.get("child_modules") or []
+        for r in m.get("resources") or []:
+            if r.get("mode") != "managed":
+                continue
+            idx = text.find('"address": "%s"' % r["address"])
+            if idx < 0:
+                idx = text.find('"address":"%s"' % r["address"])
+            body = _hcl(r.get("values"))
+            out.append({"kind": "tf", "block": "resource", "tftype": r["type"], "type": TF_TO_CFN.get(r["type"], r["type"]),
+                        "name": r["address"].split(r["type"] + ".", 1)[-1] if not r["address"].startswith("module.") else r["address"],
+                        "file": f, "line": line_of(text, idx) if idx >= 0 else 1, "end": None, "props": None,
+                        "text": body + "\n  # address " + r["address"], "address": r["address"]})
     return out
 
 
@@ -320,7 +394,36 @@ def attr(r, tf_name, cfn_path):
     return cfn_text_attr(r, cfn_path[-1])
 
 
-def rh(r, status, msg, evidence=None, confidence="high", severity=None):
+def refers_to(text, r):
+    """True when text references resource r by address (Terraform) or logical ID (CloudFormation), not by substring."""
+    if r["kind"] == "tf":
+        if r.get("address"):  # from a plan: references are resolved to IDs/ARNs, so match on the address comment or name
+            return r["address"] in text or ('"%s"' % r["name"]) in text
+        return re.search(r"\b%s\.%s\b" % (re.escape(r.get("tftype") or ""), re.escape(r["name"])), text) is not None
+    n = re.escape(r["name"])
+    return re.search(r'"Ref"\s*:\s*"%s"|"Fn::GetAtt"\s*:\s*\[\s*"%s"|"Fn::GetAtt"\s*:\s*"%s\.|!Ref\s+%s\b|!GetAtt\s+%s\.|'
+                     r'Ref:\s*%s\b|\$\{%s[.}]' % ((n,) * 7), text) is not None
+
+
+def related(r, others):
+    return any(refers_to(o["text"], r) for o in others if r["kind"] != "cfn" or o["file"] == r["file"])
+
+
+_UNRESOLVED = re.compile(r"^\s*(var|local|module|data|each|count|terraform)\.|\$\{|^\s*[a-z_]+\(|^\s*!(Ref|If|FindInMap|Sub|Select|ImportValue)|Fn::")
+
+
+def unresolved(v):
+    """A Terraform/CFN expression we cannot evaluate statically (variables, locals, module outputs, functions)."""
+    if isinstance(v, dict):
+        return any(str(k).startswith("Fn::") or k == "Ref" for k in v)
+    return isinstance(v, str) and bool(_UNRESOLVED.search(v))
+
+
+def rh(r, status, msg, evidence=None, confidence="high", severity=None, value=None):
+    if status == "fail" and value is not None and unresolved(value):
+        return Hit("needs_review", r["file"], r["line"], evidence or "%s %s" % (r.get("tftype") or r["type"], r["name"]),
+                   "%s? Value is set by %s, which cannot be resolved statically: run with --tf-plan" % (msg, str(value)[:60]),
+                   "low", severity)
     return Hit(status, r["file"], r["line"], evidence or "%s %s" % (r.get("tftype") or r["type"], r["name"]),
                msg, confidence, severity)
 
@@ -338,19 +441,46 @@ def det_secrets(ctx):
         (r"(?i)\b[a-z0-9_]*(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)[a-z0-9_]*[\"']?\s*[:=]\s*[\"']([^\"'\s]{8,})[\"']",
          "Credential assigned to a literal", "high", "medium"),
     ]
-    placeholder = re.compile(r"(?i)example|changeme|change_me|dummy|placeholder|your[_-]|xxx|\*\*\*|redacted|sample|<|\$\{|\{\{|%\(|fake|test|todo|none|null|secret_name|password_here")
+    # placeholders are matched as whole words or obvious template syntax, so 'Latest2024!' is not a 'test' placeholder
+    placeholder = re.compile(r"(?i)\b(example|changeme|change_me|dummy|placeholder|redacted|sample|fake|test|todo|none|null|"
+                             r"secret_name|password_here|your_\w+)\b|your[_-]|xxx|\*\*\*|<|\$\{|\{\{|%\(")
     hits = []
     files = [f for f in ctx.text_files if os.path.basename(f) not in LOCKFILES]
     for rx, label, sev, conf in pats:
+        literal = label == "Credential assigned to a literal"
         for f, ln, line, m in grep(ctx, files, rx, flags=0, skip_tests=False):
             val = m.group(0)
-            if placeholder.search(val):
+            secret = m.group(m.lastindex) if literal else val
+            if placeholder.search(secret if literal else val):
+                continue
+            if literal and not _looks_secret(secret, m.group(0)):
                 continue
             in_test = is_test_path(f)
             masked = val[:6] + "…" + "*" * 4
-            hits.append(Hit("fail", f, ln, masked, label + (" (test file)" if in_test else ""),
-                            "medium" if in_test else conf, "medium" if in_test else sev))
+            if in_test:  # fixtures are reported for review, kept out of the score and the gate
+                hits.append(Hit("needs_review", f, ln, masked, label + " in test data: confirm it is not a real credential", "medium", "low"))
+            else:
+                hits.append(Hit("fail", f, ln, masked, label, conf, sev))
     return hits
+
+
+def _entropy(s):
+    import math
+    if not s:
+        return 0.0
+    n = len(s)
+    return -sum(c / n * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
+
+
+def _looks_secret(value, assignment):
+    """A literal looks like a credential when it is not an identifier-like word and has enough variety."""
+    v = value.strip()
+    if re.fullmatch(r"[a-z]+\d{0,2}([_.-][a-z]+\d{0,2})*", v):  # snake/kebab/dotted identifiers, field names, env names
+        return False
+    if re.fullmatch(r"[A-Z][A-Z0-9_]+", v) or re.fullmatch(r"[a-z]+\d{0,2}([A-Z][a-z]+\d{0,2})+", v):  # CONSTANT_NAMES, camelCase
+        return False
+    classes = sum(bool(re.search(p, v)) for p in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]"))
+    return classes >= 3 or _entropy(v) >= 3.5
 
 
 def det_iam_wildcard(ctx):
@@ -364,7 +494,7 @@ def det_iam_wildcard(ctx):
     svc_star = re.compile(r"""["']([a-z0-9-]+):\*["']""")
     star_res = re.compile(r"""(["']?Resource["']?\s*[:=]\s*\[?\s*["']\*["'])|(resources\s*=\s*\[\s*"\*"\s*\])""")
     for r in pol:
-        t = r["text"]
+        t = _strip_deny(r["text"])
         if star_action.search(t):
             hits.append(rh(r, "fail", "Policy allows Action \"*\"", severity="critical" if star_res.search(t) else "high"))
         elif svc_star.search(t) and star_res.search(t):
@@ -378,6 +508,29 @@ def det_iam_wildcard(ctx):
     elif not pol:
         hits.append(Hit("na", message="No IAM policies in IaC"))
     return hits
+
+
+_DENY = re.compile(r"""["']?[Ee]ffect["']?\s*[:=]\s*["']?Deny\b""")
+
+
+def _strip_deny(t):
+    """Remove Deny statements (JSON, jsonencode, statement {} blocks): wildcards in a Deny are guardrails, not grants."""
+    for _ in range(200):
+        m = _DENY.search(t)
+        if not m:
+            return t
+        depth, i = 0, m.start()
+        while i > 0:
+            i -= 1
+            if t[i] == "}":
+                depth += 1
+            elif t[i] == "{":
+                if depth == 0:
+                    break
+                depth -= 1
+        end = _match_brace(t, i + 1) if t[i] == "{" else m.end()
+        t = t[:i] + t[end:]
+    return t
 
 
 def det_iam_user_keys(ctx):
@@ -409,7 +562,7 @@ def det_encryption_at_rest(ctx):
             seen += 1
             v = attr(r, tfa, cp)
             if not truthy(v):
-                hits.append(rh(r, "fail", "Encryption at rest not enabled (%s)" % (tfa if r["kind"] == "tf" else cp[-1])))
+                hits.append(rh(r, "fail", "Encryption at rest not enabled (%s)" % (tfa if r["kind"] == "tf" else cp[-1]), value=v))
     for r in ctx.res("AWS::OpenSearchService::Domain"):
         seen += 1
         if r["kind"] == "tf":
@@ -446,8 +599,9 @@ def det_tls_in_transit(ctx):
             hits.append(rh(r, "fail", "CloudFront minimum protocol below TLS 1.2"))
     for r in ctx.res("AWS::ElastiCache::ReplicationGroup"):
         seen += 1
-        if not truthy(attr(r, "transit_encryption_enabled", ("TransitEncryptionEnabled",))):
-            hits.append(rh(r, "fail", "ElastiCache transit encryption not enabled"))
+        v = attr(r, "transit_encryption_enabled", ("TransitEncryptionEnabled",))
+        if not truthy(v):
+            hits.append(rh(r, "fail", "ElastiCache transit encryption not enabled", value=v))
     if not hits:
         hits.append(Hit("pass" if seen else "na", message="%d listeners/distributions/caches checked" % seen))
     return hits
@@ -490,8 +644,9 @@ def det_kms_rotation(ctx):
         spec = attr(r, "customer_master_key_spec", ("KeySpec",))
         if spec and "SYMMETRIC_DEFAULT" not in str(spec):
             continue
-        if not truthy(attr(r, "enable_key_rotation", ("EnableKeyRotation",))):
-            hits.append(rh(r, "fail", "Customer-managed key without automatic rotation"))
+        v = attr(r, "enable_key_rotation", ("EnableKeyRotation",))
+        if not truthy(v):
+            hits.append(rh(r, "fail", "Customer-managed key without automatic rotation", value=v))
     return hits or [Hit("pass" if ks else "na", message="%d keys checked" % len(ks))]
 
 
@@ -511,7 +666,7 @@ def det_shell_injection(ctx):
     if not ctx.code:
         return [Hit("na")]
     p = (r"os\.system\s*\(|os\.popen\s*\(|subprocess\.\w+\([^)]*shell\s*=\s*True|"
-         r"child_process\.exec(Sync)?\s*\(\s*`[^`]*\$\{|\bexec(Sync)?\s*\(\s*`[^`]*\$\{|Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"]|\beval\s*\(")
+         r"child_process\.exec(Sync)?\s*\(\s*`[^`]*\$\{|\bexec(Sync)?\s*\(\s*`[^`]*\$\{|Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"]|(?<![.\w])eval\s*\(\s*(?![\"'`)])")
     return [Hit("fail", f, ln, line, "Shell or eval with dynamic input", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
         or [Hit("pass", message="No shell or eval injection patterns found")]
 
@@ -556,8 +711,14 @@ def det_swallowed_exceptions(ctx):
         return [Hit("na")]
     p = (r"except(\s+[\w.,() ]+)?(\s+as\s+\w+)?\s*:\s*\n\s*pass\b|except\s*:\s*$|"
          r"catch\s*(\([^)]*\))?\s*\{\s*\}|catch\s*\([^)]*\)\s*\{\s*//[^\n]*\n\s*\}")
-    return [Hit("fail", f, ln, line, "Exception swallowed without handling", "medium", "medium")
-            for f, ln, line, _ in grep(ctx, ctx.code, p, flags=re.M)] or [Hit("pass", message="No swallowed exceptions found")]
+    hits = []
+    for f, ln, line, _ in grep(ctx, ctx.code, p, flags=re.M):
+        # a named, narrow exception ignored on purpose (except ImportError: pass) is a judgement call, not a failure
+        narrow = re.match(r"\s*except\s+\(?\s*(?!Exception\b|BaseException\b)[\w.]+", line)
+        hits.append(Hit("needs_review" if narrow else "fail", f, ln, line,
+                        "Specific exception ignored: confirm this is intended" if narrow else "Exception swallowed without handling",
+                        "medium", "low" if narrow else "medium"))
+    return hits or [Hit("pass", message="No swallowed exceptions found")]
 
 
 def _public_entry_points(ctx):
@@ -585,7 +746,7 @@ def det_waf_missing(ctx):
     assoc = ctx.res("AWS::WAFv2::WebACLAssociation")
     hits = []
     for r in eps:
-        named = any(r["name"] in a["text"] for a in assoc)
+        named = related(r, assoc)
         cf_acl = r["type"] == "AWS::CloudFront::Distribution" and re.search(r"web_acl_id|WebACLId", r["text"])
         if not (named or cf_acl):
             hits.append(rh(r, "fail", "Public entry point without a WAF web ACL", confidence="medium"))
@@ -670,8 +831,11 @@ def det_public_db(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
     dbs = ctx.res("AWS::RDS::DBInstance")
-    hits = [rh(r, "fail", "Database publicly accessible", severity="critical") for r in dbs
-            if truthy(attr(r, "publicly_accessible", ("PubliclyAccessible",)))]
+    hits = []
+    for r in dbs:
+        v = attr(r, "publicly_accessible", ("PubliclyAccessible",))
+        if truthy(v) or unresolved(v):
+            hits.append(rh(r, "fail", "Database publicly accessible", severity="critical", value=v))
     return hits or [Hit("pass" if dbs else "na", message="%d DB instances checked" % len(dbs))]
 
 
@@ -799,8 +963,9 @@ def det_audit_trail(ctx):
         return [Hit("needs_review", message="No CloudTrail in this repo: confirm an organisation trail covers these accounts", confidence="low")]
     hits = []
     for r in trails:
-        if not truthy(attr(r, "enable_log_file_validation", ("EnableLogFileValidation",))):
-            hits.append(rh(r, "fail", "CloudTrail log file validation not enabled", severity="medium"))
+        v = attr(r, "enable_log_file_validation", ("EnableLogFileValidation",))
+        if not truthy(v):
+            hits.append(rh(r, "fail", "CloudTrail log file validation not enabled", severity="medium", value=v))
     return hits or [rh(trails[0], "pass", "CloudTrail with log file validation")]
 
 
@@ -850,12 +1015,14 @@ def det_single_az(ctx):
         if r["kind"] == "tf" and (tf_attr(r["text"], "cluster_identifier") or r.get("tftype") == "aws_rds_cluster_instance"):
             continue
         seen += 1
-        if not truthy(attr(r, "multi_az", ("MultiAZ",))):
-            hits.append(rh(r, "fail", "Database not Multi-AZ"))
+        v = attr(r, "multi_az", ("MultiAZ",))
+        if not truthy(v):
+            hits.append(rh(r, "fail", "Database not Multi-AZ", value=v))
     for r in ctx.res("AWS::ElastiCache::ReplicationGroup"):
         seen += 1
-        if not truthy(attr(r, "automatic_failover_enabled", ("AutomaticFailoverEnabled",))):
-            hits.append(rh(r, "fail", "Cache without automatic failover"))
+        v = attr(r, "automatic_failover_enabled", ("AutomaticFailoverEnabled",))
+        if not truthy(v):
+            hits.append(rh(r, "fail", "Cache without automatic failover", value=v))
     for r in ctx.res("AWS::ECS::Service"):
         seen += 1
         dc = attr(r, "desired_count", ("DesiredCount",))
@@ -902,8 +1069,9 @@ def det_deletion_protection(ctx):
         seen += 1
         if r["kind"] == "tf":
             name = "deletion_protection_enabled" if r["type"] == "AWS::DynamoDB::Table" else "deletion_protection"
-            if not truthy(tf_attr(r["text"], name)):
-                hits.append(rh(r, "fail", "%s not enabled" % name))
+            v = tf_attr(r["text"], name)
+            if not truthy(v):
+                hits.append(rh(r, "fail", "%s not enabled" % name, value=v))
         else:
             dp = prop(r, "DeletionProtectionEnabled" if r["type"] == "AWS::DynamoDB::Table" else "DeletionProtection")
             pol = r.get("deletion_policy")
@@ -936,7 +1104,7 @@ def det_autoscaling(ctx):
         return [Hit("na", message="No ECS services")]
     targets = ctx.res("AWS::ApplicationAutoScaling::ScalableTarget")
     hits = [rh(r, "fail", "ECS service without an autoscaling target", severity="medium", confidence="medium")
-            for r in svcs if not any(r["name"] in t["text"] for t in targets)]
+            for r in svcs if not related(r, targets)]
     return hits or [Hit("pass", message="Services have autoscaling targets")]
 
 
@@ -962,6 +1130,17 @@ def det_codeowners(ctx):
 
 
 def det_iac_present(ctx):
+    hits = []
+    if ctx.tf_modules:
+        f, ln, name = ctx.tf_modules[0]
+        hits.append(Hit("needs_review", f, ln, 'module "%s"' % name,
+                        "%d Terraform module call(s) not expanded: resources inside them were not checked. Run with --tf-plan"
+                        % len(ctx.tf_modules), "high", "medium"))
+    for kind, n in sorted(ctx.out_of_scope.items()):
+        hits.append(Hit("needs_review", message="%d %s resource(s) are outside nfr-magic's detectors: review them separately" % (n, kind),
+                        confidence="high", severity="medium"))
+    if hits:
+        return hits
     if ctx.has_iac():
         r = ctx.resources[0]
         return [Hit("pass", r["file"], r["line"], None, "%d IaC resources found" % len(ctx.resources))]
@@ -1055,7 +1234,7 @@ def det_secret_rotation(ctx):
         return [Hit("needs_review", message="No Secrets Manager secrets in IaC: confirm where secrets are stored", confidence="low")]
     rot = ctx.res("AWS::SecretsManager::RotationSchedule")
     hits = [rh(r, "needs_review", "Secret without a rotation schedule in IaC", confidence="medium", severity="low")
-            for r in s if not any(r["name"] in x["text"] for x in rot)]
+            for r in s if not related(r, rot)]
     return hits or [Hit("pass", message="Secrets have rotation schedules")]
 
 
@@ -1066,7 +1245,7 @@ def det_lifecycle(ctx):
     if not b:
         return [Hit("na")]
     lc = ctx.res("BW::S3::Lifecycle")
-    missing = [r for r in b if not (any(r["name"] in x["text"] for x in lc) or re.search(r"lifecycle_rule|LifecycleConfiguration", r["text"]))]
+    missing = [r for r in b if not (related(r, lc) or re.search(r"lifecycle_rule|LifecycleConfiguration", r["text"]))]
     if missing:
         return [rh(missing[0], "needs_review", "%d buckets without lifecycle/retention rules" % len(missing), confidence="medium", severity="low")]
     return [Hit("pass", message="Buckets have lifecycle rules")]
@@ -1110,11 +1289,13 @@ def det_pan_pattern(ctx):
             digits = re.sub(r"\D", "", m.group(0))
             if not (13 <= len(digits) <= 19) or not digits[0] in "3456" or not _luhn(digits):
                 continue
-            ctxline = t.splitlines()[line_of(t, m.start()) - 1]
+            offs, lines = ctx.lines(f)
+            pln = bisect.bisect_left(offs, m.start()) + 1
+            ctxline = lines[pln - 1] if pln <= len(lines) else ""
             if not re.search(r"card|pan|visa|master|amex|payment|cc_?num", ctxline + f, re.I):
                 continue
             in_test = is_test_path(f)
-            hits.append(Hit("needs_review" if in_test else "fail", f, line_of(t, m.start()), digits[:6] + "******" + digits[-4:],
+            hits.append(Hit("needs_review" if in_test else "fail", f, pln, digits[:6] + "******" + digits[-4:],
                             "Card number pattern (Luhn-valid)" + (" in test data: confirm it is a scheme test PAN" if in_test else ""),
                             "medium", "low" if in_test else "critical"))
             if len(hits) > 20:

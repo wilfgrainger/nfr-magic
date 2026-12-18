@@ -1,0 +1,5 @@
+{"format_version":"1.2","terraform_version":"1.9.0","planned_values":{"root_module":{"resources":[
+ {"address":"aws_db_instance.db","mode":"managed","type":"aws_db_instance","name":"db","values":{"storage_encrypted":true,"multi_az":true,"deletion_protection":true,"publicly_accessible":false,"backup_retention_period":7}}],
+ "child_modules":[{"address":"module.rds","resources":[
+ {"address":"module.rds.aws_db_instance.this[0]","mode":"managed","type":"aws_db_instance","name":"this","index":0,"values":{"storage_encrypted":false,"multi_az":false,"deletion_protection":false,"publicly_accessible":true,"backup_retention_period":0}},
+ {"address":"module.rds.aws_iam_policy.p","mode":"managed","type":"aws_iam_policy","name":"p","values":{"policy":"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"}}]}]}}}

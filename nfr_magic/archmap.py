@@ -111,9 +111,12 @@ def _refs_tf(r, by_ref):
 
 
 def _refs_cfn(r, names):
+    """References to other resources in the same template only (logical IDs are file-scoped)."""
     out = set()
     t = r["text"]
-    for n, nid in names.items():
+    words = set(re.findall(r"[A-Za-z0-9]+", t))
+    for n in words & set(names.get(r["file"], ())):
+        nid = names[r["file"]][n]
         if n == r["name"]:
             continue
         if re.search(r'"%s(\.[A-Za-z0-9]+)?"|!Ref\s+%s\b|!GetAtt\s+%s\.|Ref:\s*%s\b' % ((re.escape(n),) * 4), t):
@@ -139,7 +142,10 @@ def derive(ctx):
     by_ref = {}
     for r in res:
         by_ref["%s.%s" % (r.get("tftype") or r["type"], r["name"])] = node_id(r)
-    cfn_names = {r["name"]: node_id(r) for r in res if r["kind"] == "cfn"}
+    cfn_names = {}
+    for r in res:
+        if r["kind"] == "cfn":
+            cfn_names.setdefault(r["file"], {})[r["name"]] = node_id(r)
     refs = {}
     for r in res:
         refs[node_id(r)] = _refs_tf(r, by_ref) if r["kind"] == "tf" else _refs_cfn(r, cfn_names)
@@ -207,11 +213,11 @@ def derive(ctx):
                      "tier": "ops", "kind": "process", "file": (ctx.docs or [None])[0], "line": None, "source": "repo", "parts": []}
     # code that names AWS resources gets an edge to them (cheap but useful)
     for top, nid in code_dirs.items():
-        blob = " ".join(ctx.text(f) for f in groups[top][:200])
+        words = set(re.findall(r"[\w-]+", " ".join(ctx.text(f) for f in groups[top][:200])))
         for r in res:
             rid = parent.get(node_id(r), node_id(r))
             if rid in nodes and nodes[rid]["tier"] in ("data", "integration") and len(r["name"]) > 3 \
-                    and re.search(r"\b%s\b" % re.escape(r["name"]), blob):
+                    and r["name"] in words:
                 edges.add((nid, rid))
     return {"title": None, "source": "derived", "nodes": list(nodes.values()),
             "edges": [{"from": a, "to": b, "kind": "ref"} for a, b in sorted(edges)],

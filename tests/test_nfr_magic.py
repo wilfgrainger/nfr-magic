@@ -153,6 +153,63 @@ class CloudFormationYaml(Base):
         self.assertEqual(code, 0, text)
 
 
+class RealWorldRegressions(Base):
+    """False positives and misses found by running on django, juice-shop, terragoat and awslabs templates."""
+    def _scan(self, files, *extra):
+        repo = os.path.join(self.tmp, "rw")
+        os.makedirs(repo, exist_ok=True)
+        for name, body in files.items():
+            os.makedirs(os.path.dirname(os.path.join(repo, name)) or repo, exist_ok=True)
+            open(os.path.join(repo, name), "w").write(body)
+        code, text = run("scan", repo, "--out", self.out, *extra)
+        self.assertEqual(code, 0, text)
+        doc = json.load(open(os.path.join(self.out, "findings.json")))
+        return {(r["id"], f["status"]) for r in doc["results"] for f in r["findings"]}, doc
+
+    def test_field_name_is_not_a_credential(self):
+        got, _ = self._scan({"forms.py": 'def v(password1_field_name="password1", token_name="access_token_name"):\n    pass\n'})
+        self.assertNotIn(("NM-SEC-010", "fail"), got)
+
+    def test_real_literal_with_test_substring_is_flagged(self):
+        got, _ = self._scan({"app.py": 'DB_PASSWORD = "Latest2024!x"\n'})
+        self.assertIn(("NM-SEC-010", "fail"), got)
+
+    def test_deny_guardrail_is_not_a_wildcard_grant(self):
+        got, _ = self._scan({"main.tf": 'resource "aws_iam_policy" "deny" {\n  policy = jsonencode({ Statement = [{ Effect = "Deny", '
+                                         'Action = "*", Resource = "*" }] })\n}\n'}, "--inputs", "iac")
+        self.assertNotIn(("NM-SEC-001", "fail"), got)
+
+    def test_model_eval_is_not_eval(self):
+        got, _ = self._scan({"infer.py": "model.eval()\nx = literal_eval(s)\n"})
+        self.assertNotIn(("NM-SEC-020", "fail"), got)
+
+    def test_variable_driven_value_needs_review_not_fail(self):
+        got, _ = self._scan({"main.tf": 'resource "aws_db_instance" "db" {\n  storage_encrypted = var.enc\n  multi_az = true\n}\n'}, "--inputs", "iac")
+        self.assertNotIn(("NM-SEC-012", "fail"), got)
+        self.assertIn(("NM-SEC-012", "needs_review"), got)
+
+    def test_unexpanded_module_is_reported(self):
+        got, _ = self._scan({"main.tf": 'module "rds" {\n  source = "terraform-aws-modules/rds/aws"\n}\n'}, "--inputs", "iac")
+        self.assertIn(("NM-OPS-004", "needs_review"), got)
+
+    def test_plan_json_expands_modules(self):
+        got, _ = self._scan({"main.tf": 'module "rds" {\n  source = "x"\n}\n'}, "--inputs", "iac",
+                            "--tf-plan", os.path.join(ROOT, "tests", "fixtures", "plan.json"))
+        for cid in ("NM-SEC-001", "NM-SEC-012", "NM-SEC-031", "NM-RES-003"):
+            self.assertIn((cid, "fail"), got, cid)
+
+    def test_test_file_secret_is_review_not_fail(self):
+        got, _ = self._scan({"tests/test_x.py": 'API_KEY = "aZ9xQ2mP7kL4vB8n"\n'})
+        self.assertNotIn(("NM-SEC-010", "fail"), got)
+        self.assertIn(("NM-SEC-010", "needs_review"), got)
+
+    def test_waf_link_needs_a_real_reference(self):
+        got, _ = self._scan({"main.tf": 'resource "aws_lb" "main" {\n  internal = false\n}\n'
+                                         'resource "aws_wafv2_web_acl_association" "a" {\n  resource_arn = aws_lb.mainline.arn\n'
+                                         '  web_acl_arn = "x" # main\n}\n'}, "--inputs", "iac")
+        self.assertIn(("NM-SEC-026", "fail"), got)
+
+
 class Importers(unittest.TestCase):
     def test_checkov_and_gitleaks(self):
         tmp = tempfile.mkdtemp()
