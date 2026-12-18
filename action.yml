@@ -24,7 +24,16 @@ inputs:
     description: "Upload results.sarif to GitHub code scanning (needs security-events: write)"
     default: "true"
   version:
-    description: "nfr-magic version to install from PyPI (blank = latest)"
+    description: "nfr-magic version to install from PyPI. Blank installs this action's own checkout, which needs no PyPI release."
+    default: ""
+  new-only:
+    description: "On pull requests, gate only on findings new since the base branch (needs actions/checkout with fetch-depth: 0)"
+    default: "true"
+  comment:
+    description: "Post or update one sticky PR comment with new and fixed findings (needs pull-requests: write)"
+    default: "true"
+  tf-plan:
+    description: "Optional `terraform show -json` output: resolved values and modules expanded"
     default: ""
 outputs:
   report:
@@ -43,7 +52,12 @@ runs:
       shell: bash
       env:
         NFR_VERSION: ${{ inputs.version }}
-      run: python -m pip install --disable-pip-version-check "nfr-magic${NFR_VERSION:+==$NFR_VERSION}"
+      run: |
+        if [ -n "$NFR_VERSION" ]; then
+          python -m pip install --disable-pip-version-check "nfr-magic==$NFR_VERSION"
+        else
+          python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH"
+        fi
     - name: Run review
       id: run
       shell: bash
@@ -53,16 +67,39 @@ runs:
         NFR_FAIL_ON: ${{ inputs.fail-on }}
         NFR_INPUTS: ${{ inputs.inputs }}
         NFR_IMPORT: ${{ inputs.import }}
+        NFR_PLAN: ${{ inputs.tf-plan }}
+        NFR_NEW_ONLY: ${{ inputs.new-only }}
+        NFR_BASE_REF: ${{ github.base_ref }}
       run: |
         set +e
         args=(ci "$NFR_PATH" --out .nfr-magic --standards "$NFR_STANDARDS" --inputs "$NFR_INPUTS" --fail-on "$NFR_FAIL_ON")
         if [ -n "$NFR_IMPORT" ]; then args+=(--import $NFR_IMPORT); fi
+        if [ -n "$NFR_PLAN" ]; then args+=(--tf-plan "$NFR_PLAN"); fi
+        if [ "$NFR_NEW_ONLY" = "true" ] && [ -n "$NFR_BASE_REF" ]; then
+          git fetch --no-tags --depth=1 origin "$NFR_BASE_REF" 2>/dev/null || true
+          args+=(--base "origin/$NFR_BASE_REF")
+        fi
         nfr-magic "${args[@]}"
         code=$?
         echo "report=.nfr-magic/report.html" >> "$GITHUB_OUTPUT"
         echo "failing=$(python -c 'import json;d=json.load(open(".nfr-magic/findings.json"));print(sum(1 for r in d["results"] for f in r["findings"] if f["status"]=="fail"))')" >> "$GITHUB_OUTPUT"
         cat .nfr-magic/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
         echo "NFR_MAGIC_EXIT=$code" >> "$GITHUB_ENV"
+    - name: PR comment
+      if: ${{ always() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        [ -s .nfr-magic/pr-comment.md ] || exit 0
+        id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | contains("nfr-magic:pr-comment"))][0].id' 2>/dev/null)
+        if [ -n "$id" ] && [ "$id" != "null" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@.nfr-magic/pr-comment.md >/dev/null || echo "::warning::could not update the PR comment"
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@.nfr-magic/pr-comment.md >/dev/null || echo "::warning::could not post the PR comment"
+        fi
     - name: Upload SARIF
       if: ${{ always() && inputs.upload-sarif == 'true' }}
       uses: github/codeql-action/upload-sarif@51f77329afa6477de8c49fc9c7046c15b9a4e79d # v3.29.5

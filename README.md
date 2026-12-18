@@ -25,9 +25,18 @@ An agent skill, CLI, MCP server and CI gate that reviews code, infrastructure as
 ## Install and run
 
 ```bash
-uvx nfr-magic ci . --standards uk-fs --fail-on high     # run without installing
-pip install nfr-magic && nfr-magic scan . && nfr-magic report   # or install it
-open .nfr-magic/report.html                                     # one file, no server
+uvx --from git+https://github.com/wilfgrainger/nfr-magic nfr-magic ci . --standards uk-fs    # run without installing
+pip install git+https://github.com/wilfgrainger/nfr-magic && nfr-magic scan . && nfr-magic report    # or install it
+open .nfr-magic/report.html                                 # one file, no server
+```
+
+> Not on PyPI yet: install from GitHub as above. Once released, `uvx nfr-magic` and `pip install nfr-magic` work too.
+
+On a pull request, gate only on what the change adds and write a PR comment:
+
+```bash
+nfr-magic ci . --base origin/main             # legacy findings do not block; .nfr-magic/pr-comment.md
+nfr-magic scan . --tf-plan plan.json          # terraform show -json: resolved values, modules expanded
 ```
 
 As an agent skill, add the `nfr-magic` folder (or the released `nfr-magic.skill`) to your agent and ask: *"Run an NFR review of this repo against uk-fs."*
@@ -108,7 +117,7 @@ Uploads SARIF, attaches the report, writes a job summary and fails the build at 
 ## MCP
 
 ```json
-{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["nfr-magic", "mcp"]}}}
+{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]}}}
 ```
 
 Tools: `nfr_scan`, `nfr_status`, `nfr_list_review_items`, `nfr_get_review_item`, `nfr_record_verdict` (validated server-side), `nfr_render`, `nfr_explain`.

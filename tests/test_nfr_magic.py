@@ -210,6 +210,31 @@ class RealWorldRegressions(Base):
         self.assertIn(("NM-SEC-026", "fail"), got)
 
 
+class Diff(Base):
+    def test_gate_only_on_new_findings_against_git_base(self):
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), capture_output=True, text=True, check=True)
+        g("init", "-q"); g("add", "-A")
+        g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+        code, _ = run("ci", self.repo, "--out", self.out, "--base", "HEAD")
+        self.assertEqual(code, 0)  # legacy findings do not block
+        with open(os.path.join(self.repo, "app", "new.py"), "w") as f:
+            f.write('import pickle\ndef load(b):\n    return pickle.loads(b)\n')
+        code, text = run("ci", self.repo, "--out", self.out, "--base", "HEAD")
+        self.assertEqual(code, 1, text)
+        self.assertIn("NEW [high] NM-SEC-021", text)
+        md = open(os.path.join(self.out, "pr-comment.md")).read()
+        self.assertIn("nfr-magic:pr-comment", md)
+        self.assertIn("app/new.py", md)
+
+    def test_baseline_file(self):
+        run("scan", self.repo, "--out", self.out)
+        base = os.path.join(self.tmp, "base.json")
+        shutil.copy(os.path.join(self.out, "findings.json"), base)
+        code, text = run("diff", "--out", self.out, "--baseline", base)
+        self.assertEqual(code, 0, text)
+        self.assertIn("0 new", text)
+
+
 class Importers(unittest.TestCase):
     def test_checkov_and_gitleaks(self):
         tmp = tempfile.mkdtemp()

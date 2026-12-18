@@ -2,7 +2,7 @@
 
 Run: nfr-magic mcp      (or python -m nfr_magic mcp)
 Client config example (Claude Desktop / Claude Code):
-  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["nfr-magic", "mcp"]}}}
+  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]}}}
 
 Tools are outcome-level and mirror the CLI. Verdicts are validated server-side: a verdict whose evidence
 does not check out is rejected with the reason, so the model can correct it.

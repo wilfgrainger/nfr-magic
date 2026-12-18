@@ -438,16 +438,57 @@ def run_report(args):
     return finish(args, cfg)
 
 
+def _baseline(args, doc):
+    from . import diff as DF
+    if getattr(args, "baseline", None):
+        return json.load(open(args.baseline, encoding="utf-8"))
+    if getattr(args, "base", None):
+        m = doc["meta"]
+        argv = ["--standards", ",".join(m["standards"]), "--inputs", ",".join(m["inputs"])]
+        if getattr(args, "tf_plan", None):
+            argv += ["--tf-plan", args.tf_plan]
+        return DF.baseline_from_ref(m["root"], args.base, argv)
+    return None
+
+
+def run_diff(args):
+    """Compare this run with a baseline; write diff.json and a PR comment; fail on new findings only."""
+    from . import diff as DF
+    p = os.path.join(args.out, "findings.json")
+    if not os.path.exists(p):
+        sys.exit("No findings.json in %s. Run scan first." % args.out)
+    doc = json.load(open(p, encoding="utf-8"))
+    base = _baseline(args, doc)
+    if base is None:
+        sys.exit("Give --baseline FILE (an earlier findings.json) or --base REF (a git ref to scan).")
+    d = DF.compare(base, doc)
+    th = SEV_RANK[args.fail_on]
+    blocking = [f for f in d["new"] if SEV_RANK.get(f["severity"], 9) <= th]
+    json.dump({"new": d["new"], "fixed": d["fixed"], "unchanged": d["unchanged"], "fail_on": args.fail_on,
+               "blocking": len(blocking)}, open(os.path.join(args.out, "diff.json"), "w", encoding="utf-8"), indent=1)
+    cpath = args.comment or os.path.join(args.out, "pr-comment.md")
+    open(cpath, "w", encoding="utf-8").write(DF.comment(d, args.fail_on, blocking, doc, args.report_url))
+    print("diff: %d new, %d fixed, %d unchanged · %d new at or above %s" % (len(d["new"]), len(d["fixed"]), d["unchanged"],
+                                                                          len(blocking), args.fail_on))
+    for f in blocking[:20]:
+        print("  NEW [%s] %s %s  %s" % (f["severity"], f["check"], "%s:%s" % (f["file"], f["line"]) if f.get("file") else "-",
+                                       f.get("message") or ""))
+    print("comment: %s" % cpath)
+    return 1 if blocking else 0
+
+
 def run_gate(args):
     p = os.path.join(args.out, "findings.json")
     if not os.path.exists(p):
         sys.exit("No findings.json in %s. Run scan first." % args.out)
     doc = json.load(open(p))
+    if getattr(args, "baseline", None) or getattr(args, "base", None):
+        return run_diff(args)
     th = SEV_RANK[args.fail_on]
     blocking = []
     for r in doc["results"]:
         for f in r["findings"]:
-            if f["status"] == "fail" and SEV_RANK[f["severity"]] <= th:
+            if f["status"] == "fail" and SEV_RANK.get(f["severity"], 9) <= th:
                 blocking.append((r["id"], f))
         if args.strict and r["status"] in ("needs_review", "not_found", "not_determinable") and SEV_RANK[r["severity"]] <= th:
             blocking.append((r["id"], {"severity": r["severity"], "message": "unresolved: " + r["status"], "file": None, "line": None}))
@@ -751,14 +792,25 @@ def main(argv=None):
         p.add_argument("--force", action="store_true", help="render even if some verdicts are rejected (they are left out)")
 
     p = sub.add_parser("scan"); common(p); p.set_defaults(fn=run_scan)
+    def baseline_args(p):
+        p.add_argument("--baseline", help="earlier findings.json: gate only on findings that are new since it")
+        p.add_argument("--base", help="git ref to scan as the baseline (e.g. origin/main): gate only on new findings")
+        p.add_argument("--comment", help="where to write the PR comment Markdown (default OUT/pr-comment.md)")
+        p.add_argument("--report-url", help="link to the full report, for the PR comment")
+
     p = sub.add_parser("ci"); common(p)
     p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4]); p.add_argument("--strict", action="store_true")
+    baseline_args(p)
     p.set_defaults(fn=run_ci)
+    p = sub.add_parser("diff", help="compare with a baseline and write a PR comment; fail on new findings only")
+    p.add_argument("--out", default=".nfr-magic"); p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4])
+    p.add_argument("--tf-plan"); baseline_args(p); p.set_defaults(fn=run_diff)
     p = sub.add_parser("report"); p.add_argument("--out", default=".nfr-magic"); p.add_argument("--config")
     p.add_argument("--architecture"); p.add_argument("--reviews"); p.add_argument("--force", action="store_true")
     p.set_defaults(fn=run_report)
     p = sub.add_parser("gate"); p.add_argument("--out", default=".nfr-magic")
     p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4]); p.add_argument("--strict", action="store_true")
+    baseline_args(p)
     p.set_defaults(fn=run_gate)
     p = sub.add_parser("standards"); p.set_defaults(fn=run_standards)
     p = sub.add_parser("checks"); p.add_argument("--standards"); p.set_defaults(fn=run_checks)

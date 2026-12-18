@@ -10,12 +10,13 @@ on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
   security-events: write   # for the SARIF upload
+  pull-requests: write     # for the sticky PR comment
 jobs:
   nfr:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha> # v4
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 0}   # fetch-depth for new-only gating
       - uses: OWNER/nfr-magic@<sha>  # v0.2.0
         with:
           standards: uk-fs
@@ -23,9 +24,9 @@ jobs:
           import: "reports/*.json reports/*.sarif"   # optional scanner output
 ```
 
-The action installs from PyPI, runs `ci`, writes the summary to the job summary, uploads SARIF (category `nfr-magic-<inputs>`), keeps `.nfr-magic/` as an artifact and then applies the gate. It needs no secrets. Pin every action to a full commit SHA; NM-SUP-005 flags tag-pinned third-party actions.
+The action installs its own checkout (or a PyPI version if you set `version`), runs `ci`. On pull requests it gates only on findings that are new since the base branch (`new-only`, default on) and posts one sticky comment with new and fixed findings (`comment`). It writes the summary to the job summary, uploads SARIF (category `nfr-magic-<inputs>`), keeps `.nfr-magic/` as an artifact and then applies the gate. It needs no secrets. Pin every action to a full commit SHA; NM-SUP-005 flags tag-pinned third-party actions.
 
-Without the action: `uvx nfr-magic ci . --standards uk-fs --fail-on high`, or vendor the skill and call `python3 tools/nfr-magic/scripts/nfr_magic.py ci ...`.
+Without the action: `uvx --from git+https://github.com/wilfgrainger/nfr-magic nfr-magic ci . --standards uk-fs --fail-on high --base origin/main`, or vendor the skill and call `python3 tools/nfr-magic/scripts/nfr_magic.py ci ...`.
 
 ## GitLab CI
 
@@ -56,7 +57,7 @@ Runs at `pre-push` with `--fail-on high`.
 
 ## MCP server
 
-`nfr-magic mcp` speaks MCP over stdio (standard library only). Register it with `{"command": "uvx", "args": ["nfr-magic", "mcp"]}`. `nfr_record_verdict` validates evidence server-side and returns the reason when it rejects.
+`nfr-magic mcp` speaks MCP over stdio (standard library only). Register it with `{"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]}`. `nfr_record_verdict` and `nfr_record_verdicts` validate evidence server-side and return the reason when they reject. Resource templates expose the queue, findings and report (`nfr-magic://queue?out=PATH`), and the `nfr_review` prompt runs a whole review.
 
 ## Agent review in CI (optional)
 
