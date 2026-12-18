@@ -93,6 +93,10 @@ class Context:
                 self.resources += parse_cfn(f, self.text(f))
             except Exception as e:  # one unreadable template must not stop the review
                 self.parse_errors.append((f, str(e)))
+        self.k8s = []
+        for f in self.files:
+            if f.endswith((".yml", ".yaml")) and not f.startswith(".github/") and f not in self.cfn:
+                self.k8s += parse_k8s(f, self.text(f))
         self.text_files = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT | CONFIG_EXT | DOC_EXT
                            or f.endswith((".tf", ".tfvars", ".sh", ".ps1", ".txt")) or f in self.dockerfiles
                            or os.path.basename(f).startswith(".env")]
@@ -359,6 +363,113 @@ def parse_cfn(f, text):
     return out
 
 
+K8S_WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod", "Job", "CronJob")
+
+
+def parse_k8s(f, text):
+    """Kubernetes objects from plain manifests or `helm template` output (multi-document YAML, regex only)."""
+    if "apiVersion:" not in text or "kind:" not in text or "{{" in text:  # raw Helm templates need rendering first
+        return []
+    out, pos = [], 0
+    for doc in re.split(r"(?m)^---[^\n]*\n", text):
+        start = text.find(doc, pos) if doc else pos
+        pos = start + len(doc)
+        km = re.search(r"(?m)^kind:\s*['\"]?(\w+)", doc)
+        if not km or not re.search(r"(?m)^apiVersion:", doc):
+            continue
+        nm = re.search(r"(?m)^metadata:\s*\n(?:\s+.*\n)*?\s+name:\s*['\"]?([\w.-]+)", doc)
+        out.append({"kind": "k8s", "type": "K8s::" + km.group(1), "k8s_kind": km.group(1), "name": nm.group(1) if nm else km.group(1).lower(),
+                    "file": f, "line": line_of(text, start), "end": line_of(text, pos), "text": doc, "offset": start})
+    return out
+
+
+def _k8s_line(r, rx):
+    m = re.search(rx, r["text"], re.M)
+    return (r["line"] + r["text"].count("\n", 0, m.start()), m.group(0).strip()) if m else (r["line"], None)
+
+
+def _k8s_hit(r, status, rx, msg, sev, conf="high"):
+    ln, ev = _k8s_line(r, rx) if rx else (r["line"], None)
+    return Hit(status, r["file"], ln, ev or "%s %s" % (r["k8s_kind"], r["name"]), msg, conf, sev)
+
+
+def _workloads(ctx):
+    return [r for r in ctx.k8s if r["k8s_kind"] in K8S_WORKLOADS]
+
+
+def det_k8s_security_context(ctx):
+    ws = _workloads(ctx)
+    if not ws:
+        return [Hit("na", message="No Kubernetes workloads")]
+    hits = []
+    for r in ws:
+        t = r["text"]
+        for rx, msg, sev in ((r"privileged:\s*true", "Privileged container", "critical"),
+                             (r"allowPrivilegeEscalation:\s*true", "Privilege escalation allowed", "high"),
+                             (r"host(Network|PID|IPC):\s*true", "Pod shares a host namespace", "high"),
+                             (r"runAsUser:\s*0\b", "Container runs as UID 0", "high")):
+            if re.search(rx, t):
+                hits.append(_k8s_hit(r, "fail", rx, "%s (%s %s)" % (msg, r["k8s_kind"], r["name"]), sev))
+        if not re.search(r"runAsNonRoot:\s*true", t) and not re.search(r"runAsUser:\s*[1-9]", t):
+            hits.append(_k8s_hit(r, "fail", None, "No runAsNonRoot or non-zero runAsUser: may run as root (%s %s)" % (r["k8s_kind"], r["name"]),
+                                 "medium", "medium"))
+    return hits or [Hit("pass", message="%d workloads run non-root and unprivileged" % len(ws))]
+
+
+def det_k8s_image_unpinned(ctx):
+    ws = _workloads(ctx)
+    if not ws:
+        return [Hit("na")]
+    hits = []
+    for r in ws:
+        for m in re.finditer(r"(?m)^\s*-?\s*image:\s*['\"]?([^\s'\"]+)", r["text"]):
+            img = m.group(1)
+            if "@sha256:" not in img and (":" not in img.split("/")[-1] or img.endswith(":latest")):
+                hits.append(Hit("fail", r["file"], r["line"] + r["text"].count("\n", 0, m.start()), "image: " + img,
+                                "Image not pinned (latest or no tag)", "high", "low"))
+    return hits or [Hit("pass", message="Images pinned")]
+
+
+def det_k8s_replicas(ctx):
+    ws = [r for r in ctx.k8s if r["k8s_kind"] in ("Deployment", "StatefulSet")]
+    if not ws:
+        return [Hit("na")]
+    hits = []
+    pdbs = [r for r in ctx.k8s if r["k8s_kind"] == "PodDisruptionBudget"]
+    hpas = [r for r in ctx.k8s if r["k8s_kind"] == "HorizontalPodAutoscaler"]
+    for r in ws:
+        m = re.search(r"(?m)^\s+replicas:\s*(\d+)", r["text"])
+        scaled = any(re.search(r"name:\s*['\"]?%s\b" % re.escape(r["name"]), h["text"]) for h in hpas)
+        if (not m or int(m.group(1)) < 2) and not scaled:
+            hits.append(_k8s_hit(r, "fail", r"^\s+replicas:\s*\d+", "%s %s runs %s replica: no redundancy across nodes or zones"
+                                 % (r["k8s_kind"], r["name"], m.group(1) if m else "1 (default)"), "medium"))
+        if not re.search(r"readinessProbe:", r["text"]):
+            hits.append(_k8s_hit(r, "needs_review", None, "No readinessProbe on %s %s: unhealthy pods keep receiving traffic"
+                                 % (r["k8s_kind"], r["name"]), "medium", "medium"))
+    if not pdbs:
+        hits.append(Hit("needs_review", ws[0]["file"], ws[0]["line"], None,
+                        "No PodDisruptionBudget: node drains and upgrades can take every replica down", "medium", "medium"))
+    return hits or [Hit("pass", message="%d workloads are redundant" % len(ws))]
+
+
+def det_k8s_limits(ctx):
+    ws = _workloads(ctx)
+    if not ws:
+        return [Hit("na")]
+    hits = [_k8s_hit(r, "fail", None, "No resource limits on %s %s: one pod can starve the node" % (r["k8s_kind"], r["name"]),
+                     "medium", "medium") for r in ws if not re.search(r"limits:", r["text"])]
+    return hits or [Hit("pass", message="Workloads set resource limits")]
+
+
+def det_k8s_network_policy(ctx):
+    ws = _workloads(ctx)
+    if not ws:
+        return [Hit("na")]
+    if any(r["k8s_kind"] in ("NetworkPolicy", "CiliumNetworkPolicy", "AuthorizationPolicy") for r in ctx.k8s):
+        return [Hit("pass", message="Network policies defined")]
+    return [Hit("fail", ws[0]["file"], ws[0]["line"], None, "No NetworkPolicy: every pod can reach every other pod", "medium", "medium")]
+
+
 def prop(r, *path):
     """Return a CFN property by path, or None. For Terraform returns None."""
     v = r.get("props")
@@ -442,7 +553,7 @@ def det_secrets(ctx):
          "Credential assigned to a literal", "high", "medium"),
     ]
     # placeholders are matched as whole words or obvious template syntax, so 'Latest2024!' is not a 'test' placeholder
-    placeholder = re.compile(r"(?i)\b(example|changeme|change_me|dummy|placeholder|redacted|sample|fake|test|todo|none|null|"
+    placeholder = re.compile(r"(?i)example|\b(changeme|change_me|dummy|placeholder|redacted|sample|fake|test|todo|none|null|"
                              r"secret_name|password_here|your_\w+)\b|your[_-]|xxx|\*\*\*|<|\$\{|\{\{|%\(")
     hits = []
     files = [f for f in ctx.text_files if os.path.basename(f) not in LOCKFILES]
@@ -476,6 +587,8 @@ def _looks_secret(value, assignment):
     """A literal looks like a credential when it is not an identifier-like word and has enough variety."""
     v = value.strip()
     if re.fullmatch(r"[a-z]+\d{0,2}([_.-][a-z]+\d{0,2})*", v):  # snake/kebab/dotted identifiers, field names, env names
+        return False
+    if re.fullmatch(r"([A-Z][a-z]+){3,}\d{0,2}", v):  # PascalCase phrases such as IamUsedForTesting
         return False
     if re.fullmatch(r"[A-Z][A-Z0-9_]+", v) or re.fullmatch(r"[a-z]+\d{0,2}([A-Z][a-z]+\d{0,2})+", v):  # CONSTANT_NAMES, camelCase
         return False

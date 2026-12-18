@@ -13,6 +13,7 @@ def run(corpus, write=None):
     from .cli import main
     exp = json.load(open(os.path.join(corpus, "expected.json")))
     per = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
+    by_set = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
     rows, misses = [], []
     with tempfile.TemporaryDirectory() as tmp:
         for case, spec in sorted(exp["cases"].items()):
@@ -26,22 +27,22 @@ def run(corpus, write=None):
             evid = {i["check"]: any(e.get("file") for e in i.get("evidence_found") or []) for i in q}
             for c in spec.get("expect_fail", []):
                 ok = status.get(c) == "fail"
-                per[c]["tp" if ok else "fn"] += 1
+                per[c]["tp" if ok else "fn"] += 1; by_set[spec.get("set", "self")]["tp" if ok else "fn"] += 1
                 if not ok:
                     misses.append((case, c, "missed (expected fail, got %s)" % status.get(c)))
             for c in spec.get("expect_not_fail", []):
                 ok = status.get(c) != "fail"
-                per[c]["tn" if ok else "fp"] += 1
+                per[c]["tn" if ok else "fp"] += 1; by_set[spec.get("set", "self")]["tn" if ok else "fp"] += 1
                 if not ok:
                     misses.append((case, c, "false positive"))
             for c in spec.get("expect_evidence", []):
                 ok = evid.get(c, False)
-                per[c]["tp" if ok else "fn"] += 1
+                per[c]["tp" if ok else "fn"] += 1; by_set[spec.get("set", "self")]["tp" if ok else "fn"] += 1
                 if not ok:
                     misses.append((case, c, "evidence not located"))
             for c in spec.get("expect_no_evidence", []):
                 ok = not evid.get(c, False)
-                per[c]["tn" if ok else "fp"] += 1
+                per[c]["tn" if ok else "fp"] += 1; by_set[spec.get("set", "self")]["tn" if ok else "fp"] += 1
                 if not ok:
                     misses.append((case, c, "evidence claimed where none exists"))
     tot = {k: sum(v[k] for v in per.values()) for k in ("tp", "fn", "fp", "tn")}
@@ -56,6 +57,9 @@ def run(corpus, write=None):
              "| Precision | %.0f%% |" % (prec * 100), "| Recall | %.0f%% |" % (rec * 100),
              "| True positives | %d |" % tot["tp"], "| False negatives | %d |" % tot["fn"],
              "| False positives | %d |" % tot["fp"], "| True negatives | %d |" % tot["tn"], "",
+             "## By corpus set", "", "| Set | Precision | Recall | TP | FN | FP | TN |", "|---|---|---|---|---|---|---|"] + [
+                 "| %s | %.0f%% | %.0f%% | %d | %d | %d | %d |" % (k, 100 * v["tp"] / max(1, v["tp"] + v["fp"]), 100 * v["tp"] / max(1, v["tp"] + v["fn"]),
+                                                               v["tp"], v["fn"], v["fp"], v["tn"]) for k, v in sorted(by_set.items())] + ["",
              "## Per check", "", "| Check | TP | FN | FP | TN |", "|---|---|---|---|---|"]
     for c in sorted(per):
         v = per[c]

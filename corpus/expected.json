@@ -1,5 +1,5 @@
 {
- "note": "Deterministic expectations per case. expect_fail: checks that must fail. expect_not_fail: checks that must not fail (traps and compliant code). Judgement checks are scored separately when agent verdicts are supplied.",
+ "note": "Deterministic expectations per case. expect_fail: checks that must fail. expect_not_fail: checks that must not fail (traps and compliant code). Judgement checks are scored separately when agent verdicts are supplied. set: 'self' cases were written with the detectors; 'real-world' cases reproduce patterns found by running on django, juice-shop, terragoat and aws-cloudformation-templates (still maintainer-written, but derived from outside code).",
  "cases": {
   "tf-bad": {
    "inputs": "iac",
@@ -19,7 +19,8 @@
     "NM-COST-001",
     "NM-SEC-026"
    ],
-   "expect_not_fail": []
+   "expect_not_fail": [],
+   "set": "self"
   },
   "tf-good": {
    "inputs": "iac",
@@ -40,7 +41,8 @@
     "NM-MAINT-004",
     "NM-COST-001",
     "NM-SEC-026"
-   ]
+   ],
+   "set": "self"
   },
   "cfn-bad": {
    "inputs": "iac",
@@ -53,7 +55,8 @@
     "NM-OBS-005",
     "NM-RES-007"
    ],
-   "expect_not_fail": []
+   "expect_not_fail": [],
+   "set": "self"
   },
   "py-bad": {
    "inputs": "code",
@@ -71,7 +74,8 @@
     "NM-MAINT-004",
     "NM-MAINT-001"
    ],
-   "expect_not_fail": []
+   "expect_not_fail": [],
+   "set": "self"
   },
   "py-good": {
    "inputs": "code",
@@ -89,7 +93,8 @@
     "NM-SUP-001",
     "NM-MAINT-004",
     "NM-MAINT-001"
-   ]
+   ],
+   "set": "self"
   },
   "design-good": {
    "inputs": "design",
@@ -107,7 +112,8 @@
     "NM-PERF-001",
     "NM-RES-008"
    ],
-   "expect_no_evidence": []
+   "expect_no_evidence": [],
+   "set": "self"
   },
   "design-bad": {
    "inputs": "design",
@@ -123,20 +129,91 @@
     "NM-OPS-001",
     "NM-OPS-002",
     "NM-PERF-001"
-   ]
+   ],
+   "set": "self"
   },
   "wf-bad": {
    "inputs": "code",
    "expect_fail": [
     "NM-SUP-005"
    ],
-   "expect_not_fail": []
+   "expect_not_fail": [],
+   "set": "self"
   },
   "wf-good": {
    "inputs": "code",
    "expect_fail": [],
    "expect_not_fail": [
     "NM-SUP-005"
+   ],
+   "set": "self"
+  },
+  "rw-django-like": {
+   "set": "real-world",
+   "inputs": "code",
+   "expect_fail": [
+    "NM-SEC-021"
+   ],
+   "expect_not_fail": [
+    "NM-SEC-010",
+    "NM-SEC-020",
+    "NM-SEC-025"
+   ]
+  },
+  "rw-terragoat-like": {
+   "set": "real-world",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031",
+    "NM-SEC-030"
+   ],
+   "expect_not_fail": [
+    "NM-SEC-001",
+    "NM-SEC-012",
+    "NM-RES-003"
+   ]
+  },
+  "rw-cfn-yaml": {
+   "set": "real-world",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031"
+   ],
+   "expect_not_fail": [
+    "NM-SEC-012",
+    "NM-RES-003"
+   ]
+  },
+  "rw-tf-vars": {
+   "set": "real-world",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-012",
+    "NM-RES-003",
+    "NM-RES-007"
+   ]
+  },
+  "k8s-bad": {
+   "set": "self",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-033",
+    "NM-RES-003",
+    "NM-PERF-002",
+    "NM-SEC-032"
+   ],
+   "expect_not_fail": []
+  },
+  "k8s-good": {
+   "set": "self",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-033",
+    "NM-RES-003",
+    "NM-PERF-002",
+    "NM-SEC-032"
    ]
   }
  }

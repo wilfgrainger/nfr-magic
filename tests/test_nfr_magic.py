@@ -148,7 +148,8 @@ class CloudFormationYaml(Base):
     def test_unquoted_template_version_date(self):
         open(os.path.join(self.repo, "stack.yaml"), "w").write(
             "AWSTemplateFormatVersion: 2010-09-09\nResources:\n  Db:\n    Type: AWS::RDS::DBInstance\n"
-            "    Properties:\n      PubliclyAccessible: true\n")
+            "    Properties:\n      PubliclyAccessible: true\n  Role:\n    Type: AWS::IAM::Role\n    Properties:\n"
+            "      AssumeRolePolicyDocument:\n        Version: 2012-10-17\n        Statement: []\n")
         code, text = run("scan", self.repo, "--out", self.out)
         self.assertEqual(code, 0, text)
 

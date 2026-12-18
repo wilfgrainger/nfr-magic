@@ -1156,7 +1156,9 @@
      "Security"
     ]
    },
-   "detectors": [],
+   "detectors": [
+    "k8s_network_policy"
+   ],
    "cwes": [],
    "keywords": [
     "private subnet",
@@ -1173,7 +1175,8 @@
    "title": "Hardened containers",
    "severity": "medium",
    "applies": [
-    "code"
+    "code",
+    "iac"
    ],
    "method": "auto",
    "requirement": "Containers run as a non-root user from pinned, minimal, supported base images.",
@@ -1207,7 +1210,9 @@
    },
    "detectors": [
     "dockerfile_root",
-    "image_unpinned"
+    "image_unpinned",
+    "k8s_security_context",
+    "k8s_image_unpinned"
    ],
    "cwes": [
     250
@@ -1911,7 +1916,8 @@
     ]
    },
    "detectors": [
-    "single_az"
+    "single_az",
+    "k8s_replicas"
    ],
    "cwes": [],
    "keywords": [
@@ -2219,7 +2225,8 @@
     ]
    },
    "detectors": [
-    "autoscaling"
+    "autoscaling",
+    "k8s_limits"
    ],
    "cwes": [],
    "keywords": [

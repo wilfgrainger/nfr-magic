@@ -7,6 +7,8 @@ a design document, or by a person). Findings are attached to nodes by file and l
 """
 import json, os, re
 
+D_WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod", "Job", "CronJob")
+
 LANES = [
     ("edge", "Edge and network"),
     ("compute", "Compute and services"),
@@ -186,6 +188,18 @@ def derive(ctx):
             b2 = parent.get(b, b)
             if a2 != b2 and a2 in nodes and b2 in nodes:
                 edges.add((a2, b2))
+    # Kubernetes: workloads and ingress become nodes; findings attach by file and line
+    for r in getattr(ctx, "k8s", []):
+        tier = {"Ingress": "edge", "Gateway": "edge", "HTTPRoute": "edge"}.get(r["k8s_kind"],
+                                                                                 "compute" if r["k8s_kind"] in D_WORKLOADS else None)
+        if not tier:
+            continue
+        nid = "k8s:%s/%s" % (r["k8s_kind"], r["name"])
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "label": r["name"], "type": "Kubernetes " + r["k8s_kind"], "tier": tier,
+                          "kind": "network" if tier == "edge" else "service", "file": r["file"], "line": r["line"],
+                          "source": "iac", "parts": []}
+        ranges.append((r["file"], r["line"], r.get("end") or r["line"], nid))
     # repo-level nodes: code services, delivery pipeline, design docs
     groups = {}
     for f in ctx.code:
