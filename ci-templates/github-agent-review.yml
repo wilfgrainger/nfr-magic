@@ -1,5 +1,5 @@
 # Optional: the judgement layer in CI, using Claude on Amazon Bedrock through GitHub OIDC.
-# Copy into .github/workflows/ of a repo you want reviewed, and pin anthropics/claude-code-action to a release commit SHA. Nothing here is needed for the deterministic gate.
+# Copy into .github/workflows/ of a repo you want reviewed. Nothing here is needed for the deterministic gate.
 # Safety:
 #  - pull_request only (never pull_request_target), so forks get no credentials.
 #  - The role is assumed through OIDC; no AWS keys are stored. Scope it to bedrock:InvokeModel on one model ARN.
@@ -14,6 +14,8 @@ permissions:
   contents: read
   id-token: write
   pull-requests: write
+env:
+  NFR_MAGIC_REF: f09e8c0982d5f6c4055484bddceeae39928fd8cb   # commit installed below; the release script bumps this
 jobs:
   review:
     runs-on: ubuntu-latest
@@ -27,9 +29,9 @@ jobs:
           aws-region: eu-west-2
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with: {python-version: "3.12"}
-      - run: pip install nfr-magic && nfr-magic scan . --out .nfr-magic
+      - run: pip install "git+https://github.com/wilfgrainger/nfr-magic@$NFR_MAGIC_REF" && nfr-magic scan . --out .nfr-magic
       - name: Judgement pass
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           use_bedrock: "true"
           allowed_tools: "Read,Glob,Grep,Write(.nfr-magic/agent-findings.json),Bash(nfr-magic status:*),Bash(nfr-magic verify:*)"

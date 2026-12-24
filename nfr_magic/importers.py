@@ -6,7 +6,7 @@ and the traceability matrix. Supported inputs (format auto-detected):
   SARIF 2.1.0 (any tool) · Checkov JSON · Trivy JSON · Prowler OCSF JSON · Semgrep JSON · gitleaks JSON · OSV-Scanner JSON
 Mapping order: CWE in the finding, then rule ID and text keywords, else listed as unmapped with its OWASP Top 10 category.
 """
-import glob, hashlib, json, os, re
+import glob, hashlib, json, os, re, sys
 
 KEYWORDS = [  # (regex on rule id + title + message, check) — first match wins
     (r"sql.?injection|sqli\b|cwe-89\b", "NM-SEC-020"),
@@ -62,7 +62,13 @@ def _map(blob, cwes, cwe_to_check, available):
     return None, None
 
 
+SEVS = ["critical", "high", "medium", "low", "info"]
+
+
 def _item(tool, rule, title, msg, sev, path, line, cwes, cwe_top10):
+    tool, rule, title, msg = (str(x) if x is not None else "" for x in (tool, rule, title, msg))
+    path = path if isinstance(path, str) else None
+    line = int(line) if str(line).isdigit() else None
     loc = json.dumps([tool, rule, path, line, msg[:80] if msg else ""], sort_keys=True)
     return {"id": "X-%s#%s" % (re.sub(r"[^a-z0-9]+", "", tool.lower())[:12], hashlib.sha1(loc.encode(), usedforsecurity=False).hexdigest()[:8]),
             "status": "fail", "severity": sev, "file": path, "line": line, "evidence": rule,
@@ -174,9 +180,9 @@ def import_files(patterns, checks, cwe_top10, results):
         for p in sorted(glob.glob(pat)) or [pat]:
             try:
                 rows = list(parse(p, cwe_top10))
-            except (OSError, ValueError) as e:
-                print("warn: cannot import %s: %s" % (p, e))
-                continue
+            except Exception as e:  # fail closed: a scanner result that cannot be read must not look like a clean one
+                print("cannot import %s: %s: %s" % (p, type(e).__name__, e), file=sys.stderr)
+                sys.exit(2)
             for item, text in rows:
                 target, how = _map("%s %s" % (text, item["evidence"]), [c[4:] for c in item["cwes"]], cwe_to_check, set(by_id))
                 if not target:
@@ -184,10 +190,12 @@ def import_files(patterns, checks, cwe_top10, results):
                     continue
                 item["mapped_by"] = how
                 r = by_id[target]
-                dup = next((f for f in r["findings"] if f.get("file") and f.get("file") == item["file"] and f.get("line") == item["line"]), None)
+                # same check, file and line is one issue seen twice; without a line (package CVEs) nothing is merged
+                dup = next((f for f in r["findings"] if item["line"] and f.get("file") == item["file"] and f.get("line") == item["line"]), None)
                 if dup:
                     dup["source"] = dup.get("source", "detector") + "+" + item["source"]
                     dup["status"] = "fail"
+                    dup["severity"] = min(dup["severity"], item["severity"], key=SEVS.index)
                 else:
                     r["findings"].append(item)
                 r["status"] = "fail"

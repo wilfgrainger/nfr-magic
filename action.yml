@@ -24,7 +24,7 @@ inputs:
     description: "Upload results.sarif to GitHub code scanning (needs security-events: write)"
     default: "true"
   version:
-    description: "nfr-magic version to install from PyPI. Blank installs this action's own checkout, which needs no PyPI release."
+    description: "nfr-magic release to install (e.g. 0.4.0), from its git tag. Blank installs this action's own checkout, pinned by the ref you use the action at."
     default: ""
   new-only:
     description: "On pull requests, gate only on findings new since the base branch (needs actions/checkout with fetch-depth: 0)"
@@ -54,7 +54,8 @@ runs:
         NFR_VERSION: ${{ inputs.version }}
       run: |
         if [ -n "$NFR_VERSION" ]; then
-          python -m pip install --disable-pip-version-check "nfr-magic==$NFR_VERSION"
+          # from the tagged source, not PyPI: the nfr-magic name on PyPI is not this project's until a release says so
+          python -m pip install --disable-pip-version-check "git+https://github.com/wilfgrainger/nfr-magic@v$NFR_VERSION"
         else
           python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH"
         fi
@@ -94,7 +95,7 @@ runs:
         REPO: ${{ github.repository }}
       run: |
         [ -s .nfr-magic/pr-comment.md ] || exit 0
-        id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | contains("nfr-magic:pr-comment"))][0].id' 2>/dev/null)
+        id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | contains("nfr-magic:pr-comment")))][0].id' 2>/dev/null)
         if [ -n "$id" ] && [ "$id" != "null" ]; then
           gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@.nfr-magic/pr-comment.md >/dev/null || echo "::warning::could not update the PR comment"
         else

@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: migrate-
+  labels:
+    app.kubernetes.io/name: migrate
+    app.kubernetes.io/instance: migrate-prod
+    app.kubernetes.io/version: "1.4.2"
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: payments
+    app.kubernetes.io/managed-by: kubectl
+    team: platform
+    tier: backend
+    env: prod
+    region: eu-west-2
+    cost-centre: cc-1042
+    owner: data
+    release: stable
+    track: main
+    criticality: high
+    data-class: internal
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/acme/migrate:latest

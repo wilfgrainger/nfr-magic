@@ -10,7 +10,7 @@ from collections import defaultdict
 
 
 def run(corpus, write=None):
-    from .cli import main
+    from .cli import main, load_catalogue
     exp = json.load(open(os.path.join(corpus, "expected.json")))
     per = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
     by_set = defaultdict(lambda: {"tp": 0, "fn": 0, "fp": 0, "tn": 0})
@@ -35,6 +35,11 @@ def run(corpus, write=None):
                 per[c]["tn" if ok else "fp"] += 1; by_set[spec.get("set", "self")]["tn" if ok else "fp"] += 1
                 if not ok:
                     misses.append((case, c, "false positive"))
+            for c in spec.get("expect_review", []):  # no pass without sight: what could not be read must come back for review
+                ok = status.get(c) == "needs_review"
+                per[c]["tp" if ok else "fn"] += 1; by_set[spec.get("set", "self")]["tp" if ok else "fn"] += 1
+                if not ok:
+                    misses.append((case, c, "expected needs_review, got %s" % status.get(c)))
             for c in spec.get("expect_evidence", []):
                 ok = evid.get(c, False)
                 per[c]["tp" if ok else "fn"] += 1; by_set[spec.get("set", "self")]["tp" if ok else "fn"] += 1
@@ -48,7 +53,12 @@ def run(corpus, write=None):
     tot = {k: sum(v[k] for v in per.values()) for k in ("tp", "fn", "fp", "tn")}
     prec = tot["tp"] / max(1, tot["tp"] + tot["fp"])
     rec = tot["tp"] / max(1, tot["tp"] + tot["fn"])
+    unscored = [c for c in load_catalogue()[1] if set(c["detectors"]) - {"doc_keywords"} and c["id"] not in per]
+    named = ", ".join("%s (%s)" % (c["id"], c["severity"]) for c in unscored if c["severity"] in ("critical", "high"))
     lines = ["# Benchmark", "",
+             "**%d cases, all maintainer-written. %d checks that have detectors are not scored at all%s.** "
+             "The percentages below say the detectors match these cases; they are not a measure of real-world accuracy."
+             % (len(exp["cases"]), len(unscored), ", including " + named if named else ""), "",
              "Deterministic layer only, against the nfr-goat corpus in `corpus/` (flawed and compliant fixtures with traps). "
              "Agent judgement is not scored here. Reproduce with `nfr-magic bench`.", "",
              "> Caveat: the corpus was written by the maintainers alongside the detectors, so these numbers show the "

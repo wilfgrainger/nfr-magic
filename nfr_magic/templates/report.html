@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__NFRMAGIC_CSP__">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="generator" content="nfr-magic">
@@ -496,13 +497,13 @@ function findingsHtml(r){
   if(!open.length){
     const ev = (r.evidence||[]).concat((r.hints||[]).map(x=>({file:x.file,line:x.line,text:x.text})));
     if(!ev.length) return '';
-    return `<div class="k">Evidence</div><ul class="finds">${ev.slice(0,6).map(e=>`<li><span class="meta2">${e.status?esc(LABEL[e.status]||e.status):'hint'}</span><span><span class="loc">${esc(e.file||'')}${e.line?':'+e.line:''}</span> <span class="ev">${esc(e.text||'')}</span></span></li>`).join('')}</ul>`;
+    return `<div class="k">Evidence</div><ul class="finds">${ev.slice(0,6).map(e=>`<li><span class="meta2">${e.status?esc(LABEL[e.status]||e.status):'hint'}</span><span><span class="loc">${esc(e.file||'')}${e.line?':'+esc(e.line):''}</span> <span class="ev">${esc(e.text||'')}</span></span></li>`).join('')}</ul>`;
   }
-  return `<div class="k">Findings</div><ul class="finds">${open.slice(0,40).map(f=>`<li><span class="sev" style="color:${col(SEVVAR[f.severity])}">${sevIcon(f.severity,12)}${esc(f.severity)}</span><span><span class="loc">${f.file?esc(f.file)+(f.line?':'+f.line:''):'repo-wide'}</span> ${esc(f.message||'')} ${f.evidence&&f.file?`<span class="ev">${esc(f.evidence)}</span>`:''} ${f.status!=='fail'?`<span class="tag">${esc(f.status.replace('_',' '))}</span>`:''}<br><span class="meta2">${esc(f.id||'')} · ${esc(f.source||'detector')}</span> ${confBars(f.confidence)}${f.node?` <button class="showmap" data-node="${esc(f.node)}">◎ on map</button>`:''}</span></li>`).join('')}</ul>`;
+  return `<div class="k">Findings</div><ul class="finds">${open.slice(0,40).map(f=>`<li><span class="sev" style="color:${col(SEVVAR[f.severity])}">${sevIcon(f.severity,12)}${esc(f.severity)}</span><span><span class="loc">${f.file?esc(f.file)+(f.line?':'+esc(f.line):''):'repo-wide'}</span> ${esc(f.message||'')} ${f.evidence&&f.file?`<span class="ev">${esc(f.evidence)}</span>`:''} ${f.status!=='fail'?`<span class="tag">${esc(f.status.replace('_',' '))}</span>`:''}<br><span class="meta2">${esc(f.id||'')} · ${esc(f.source||'detector')}</span> ${confBars(f.confidence)}${f.node?` <button class="showmap" data-node="${esc(f.node)}">◎ on map</button>`:''}</span></li>`).join('')}</ul>`;
 }
 function reviewHtml(r){
   const v = r.review; if(!v) return '';
-  const where = v.file? `<span class="loc">${esc(v.file)}${v.line?':'+v.line:''}</span>` : (v.external_ref? `<span class="loc">${esc(v.external_ref)}</span>`:'');
+  const where = v.file? `<span class="loc">${esc(v.file)}${v.line?':'+esc(v.line):''}</span>` : (v.external_ref? `<span class="loc">${esc(v.external_ref)}</span>`:'');
   return `<div class="k">Verdict</div><p>${esc(LABEL[v.status]||v.status)} ${confBars(v.confidence)} ${where} <span class="meta2">${esc(v.source||'agent')}${v.by?' · '+esc(v.by):''}</span></p>${v.quote?`<p class="ev">“${esc(v.quote)}”</p>`:''}${v.rationale||v.evidence?`<p>${esc(v.rationale||v.evidence)}</p>`:''}`;
 }
 function matches(r){
