@@ -25,8 +25,8 @@ An agent skill, CLI, MCP server and CI gate that reviews code, infrastructure as
 ## Install and run
 
 ```bash
-uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs    # run without installing
-pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb && nfr-magic scan . && nfr-magic report    # or install it
+uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic ci . --standards uk-fs    # run without installing
+pip install git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 && nfr-magic scan . && nfr-magic report    # or install it
 open .nfr-magic/report.html                                 # one file, no server
 ```
 
@@ -126,7 +126,7 @@ Uploads SARIF, attaches the report, writes a job summary and fails the build at 
 ## MCP
 
 ```json
-{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}}}
+{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899", "nfr-magic", "mcp"]}}}
 ```
 
 Tools: `nfr_scan`, `nfr_status`, `nfr_list_review_items`, `nfr_get_review_item`, `nfr_record_verdict` (validated server-side), `nfr_render`, `nfr_explain`.

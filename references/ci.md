@@ -26,7 +26,7 @@ jobs:
 
 The action installs its own checkout (or a PyPI version if you set `version`), runs `ci`. On pull requests it gates only on findings that are new since the base branch (`new-only`, default on) and posts one sticky comment with new and fixed findings (`comment`). It writes the summary to the job summary, uploads SARIF (category `nfr-magic-<inputs>`), keeps `.nfr-magic/` as an artifact and then applies the gate. It needs no secrets. Pin every action to a full commit SHA; NM-SUP-005 flags tag-pinned third-party actions.
 
-Without the action: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs --fail-on high --base origin/main`, or vendor the skill and call `python3 tools/nfr-magic/scripts/nfr_magic.py ci ...`.
+Without the action: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic ci . --standards uk-fs --fail-on high --base origin/main`, or vendor the skill and call `python3 tools/nfr-magic/scripts/nfr_magic.py ci ...`.
 
 ## GitLab CI
 
@@ -57,7 +57,7 @@ Runs at `pre-push` with `--fail-on high`.
 
 ## MCP server
 
-`nfr-magic mcp` speaks MCP over stdio (standard library only). It only reads and writes under the folder it is started in. Register it with `{"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}`. `nfr_record_verdict` and `nfr_record_verdicts` validate evidence server-side and return the reason when they reject. Resource templates expose the queue, findings and report (`nfr-magic://queue?out=PATH`), and the `nfr_review` prompt runs a whole review.
+`nfr-magic mcp` speaks MCP over stdio (standard library only). It only reads and writes under the folder it is started in. Register it with `{"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899", "nfr-magic", "mcp"]}`. `nfr_record_verdict` and `nfr_record_verdicts` validate evidence server-side and return the reason when they reject. Resource templates expose the queue, findings and report (`nfr-magic://queue?out=PATH`), and the `nfr_review` prompt runs a whole review.
 
 ## Agent review in CI (optional)
 

@@ -13,4 +13,4 @@ What you get:
 - **MCP server** (`nfr-magic mcp`, run with `uvx`): scan, queue, batch verdicts with server-side evidence checks, render.
 - **Pre-push gate.** Before Claude runs `git push`, it scans against the upstream branch and blocks on new findings at or above high. It also blocks if the scan cannot run. Turn it off with `NFR_MAGIC_PUSH_GATE=off`, or set `NFR_MAGIC_FAIL_ON`.
 
-Needs Python 3.9+ and `uv` (or `pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb`). `uvx` fetches that pinned commit from GitHub the first time; the review itself runs offline and sends nothing anywhere.
+Needs Python 3.9+ and `uv` (or `pip install git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899`). `uvx` fetches that pinned commit from GitHub the first time; the review itself runs offline and sends nothing anywhere.

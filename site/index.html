@@ -86,7 +86,7 @@ footer{max-width:1180px;margin:90px auto 0;padding:28px 32px 50px;border-top:1px
     <a class="btn p" href="/demo/design.html?autoplay=1">▶ Open the live report</a>
     <a class="btn" href="#install">Install</a>
   </div>
-  <div class="install"><span>$ <b>uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic</b> ci . --standards uk-fs</span><button onclick="navigator.clipboard&&navigator.clipboard.writeText('uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs');this.textContent='copied'">copy</button></div>
+  <div class="install"><span>$ <b>uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic</b> ci . --standards uk-fs</span><button onclick="navigator.clipboard&&navigator.clipboard.writeText('uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic ci . --standards uk-fs');this.textContent='copied'">copy</button></div>
 </header>
 
 <div class="stage">
@@ -135,16 +135,16 @@ footer{max-width:1180px;margin:90px auto 0;padding:28px 32px 50px;border-top:1px
 <section id="install">
   <h2>Install in one line</h2>
   <pre><span class="c"># run without installing</span>
-uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs --fail-on high
+uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic ci . --standards uk-fs --fail-on high
 
 <span class="c"># or install, then review a design document folder</span>
-pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb
+pip install git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899
 nfr-magic scan docs/ --inputs design
 nfr-magic status --out .nfr-magic    <span class="c"># the agent works the queue</span>
 nfr-magic report --out .nfr-magic
 
 <span class="c"># as an MCP server for any agent</span>
-{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}}}</pre>
+{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899", "nfr-magic", "mcp"]}}}</pre>
 </section>
 
 <section id="ci">

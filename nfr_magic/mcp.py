@@ -2,7 +2,7 @@
 
 Run: nfr-magic mcp      (or python -m nfr_magic mcp)
 Client config example (Claude Desktop / Claude Code):
-  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}}}
+  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899", "nfr-magic", "mcp"]}}}
 
 The server only reads and writes under one root folder: the directory it was started in (or serve(root=...)).
 

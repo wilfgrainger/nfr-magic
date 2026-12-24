@@ -15,7 +15,7 @@ permissions:
   id-token: write
   pull-requests: write
 env:
-  NFR_MAGIC_REF: f09e8c0982d5f6c4055484bddceeae39928fd8cb   # commit installed below; the release script bumps this
+  NFR_MAGIC_REF: 838d032e06ce252d535babe94516affe88625899   # commit installed below; the release script bumps this
 jobs:
   review:
     runs-on: ubuntu-latest
