@@ -26,7 +26,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 SEV_RANK = {s: i for i, s in enumerate(SEV_ORDER)}
+UNRESOLVED = ("needs_review", "not_found", "not_determinable")
+CLOSED = ("resolved", "false_positive", "suppressed", "needs_review")  # finding statuses that do not block on their own
 STATUS_ORDER = ["fail", "needs_review", "not_found", "not_determinable", "partial", "pass", "suppressed", "na"]
+
+
+def die(msg):
+    """A tool or input error exits 2, so callers can tell it from a failed gate (1)."""
+    print(msg, file=sys.stderr)
+    sys.exit(2)
 
 
 def load_catalogue():
@@ -44,7 +52,7 @@ def resolve_standards(spec, std):
         elif tok in std["standards"]:
             out.append(tok)
         else:
-            sys.exit("Unknown standard or preset '%s'. Run: nfr_magic.py standards" % tok)
+            die("Unknown standard or preset '%s'. Run: nfr_magic.py standards" % tok)
     seen = []
     for s in out:
         if s not in seen:
@@ -52,14 +60,35 @@ def resolve_standards(spec, std):
     return seen
 
 
-def load_config(root, path=None):
+CONFIG_TYPES = {"standards": str, "inputs": str, "architecture": str, "ignore": list, "suppress": list, "assume": list}
+
+
+def load_config(root, path=None, base=None):
+    """Config from PATH/.nfr-magic.json, or --config. With --base it is read from the base ref instead:
+    a pull request must not be able to suppress, assume or ignore its own findings."""
     p = path or os.path.join(root, ".nfr-magic.json")
-    if os.path.exists(p):
-        try:
-            return json.load(open(p))
-        except ValueError as e:
-            sys.exit("Invalid config %s: %s" % (p, e))
-    return {}
+    text = None
+    if base and not path:
+        r = subprocess.run(["git", "-C", root, "show", "%s:./.nfr-magic.json" % base], capture_output=True, text=True)
+        text = r.stdout if r.returncode == 0 else None
+        if os.path.exists(p) and text != open(p, encoding="utf-8").read():
+            print("note: .nfr-magic.json differs from %s; the gate uses the %s version" % (base, base), file=sys.stderr)
+    elif os.path.exists(p):
+        text = open(p, encoding="utf-8").read()
+    if text is None:
+        return {}
+    try:
+        cfg = json.loads(text)
+    except ValueError as e:
+        die("Invalid config %s: %s" % (p, e))
+    if not isinstance(cfg, dict):
+        die("Invalid config %s: expected a JSON object" % p)
+    for k, t in CONFIG_TYPES.items():
+        v = cfg.get(k)
+        if v is not None and not (isinstance(v, t) and (t is str or all(isinstance(x, str if k == "ignore" else dict) for x in v))):
+            die("Invalid config %s: %s must be a %s" % (p, k, {"ignore": "list of globs", "suppress": "list of objects",
+                                                                 "assume": "list of objects"}.get(k, "string")))
+    return cfg
 
 
 def fid(check, h):
@@ -77,15 +106,15 @@ def run_scan(args):
     std, checks, cwe = load_catalogue()
     root = os.path.abspath(args.path)
     if not os.path.isdir(root):
-        sys.exit("No such directory: %s" % args.path)
-    cfg = load_config(root, args.config)
+        die("No such directory: %s" % args.path)
+    cfg = load_config(root, args.config, getattr(args, "base", None))
     stds = resolve_standards(args.standards or cfg.get("standards"), std)
     inputs = [x.strip() for x in (args.inputs or cfg.get("inputs") or "code,iac,docs").split(",")]
     ignore = list(cfg.get("ignore", [])) + list(args.ignore or [])
     try:
         ctx = D.Context(root, [x for x in inputs if x != "design"] or ["docs"], ignore, tf_plan=getattr(args, "tf_plan", None))
     except D.PlanError as e:
-        sys.exit(str(e))
+        die(str(e))
     design = "design" in inputs or ("docs" in inputs and not ctx.code and not ctx.has_iac() and bool(ctx.docs))
     if design:
         inputs = sorted(set(inputs) - {"design"} | {"docs"})
@@ -237,12 +266,14 @@ def load_architecture(out, cfg):
             try:
                 authored = json.load(open(p))
             except ValueError as e:
-                sys.exit("%s is not valid JSON: %s" % (p, e))
+                die("%s is not valid JSON: %s" % (p, e))
             break
     return archmap.merge_authored(derived, authored)
 
 
-def merge(out, cfg, force=False):
+def merge(out, cfg, force=False, trust_out=True):
+    """trust_out=False (ci without --reviews): verdicts and pinned state found in the out folder are not applied,
+    because in CI that folder can sit inside the checkout a pull request controls."""
     std, checks, cwe = load_catalogue()
     doc = json.load(open(os.path.join(out, "scan.json")))
     cfg = {**(doc.get("config") or {}), **(cfg or {})}
@@ -250,29 +281,34 @@ def merge(out, cfg, force=False):
     root = doc["meta"]["root"]
     af = os.path.join(out, "agent-findings.json")
     raw = {"reviews": []}
-    if os.path.exists(af):
+    if os.path.exists(af) and trust_out:
         try:
             raw = json.load(open(af))
         except ValueError as e:
-            sys.exit("agent-findings.json is not valid JSON: %s" % e)
+            die("agent-findings.json is not valid JSON: %s" % e)
+    elif os.path.exists(af) and '"reviews": []' not in open(af, errors="ignore").read():
+        print("note: ci ignores %s; pass --reviews FILE from a trusted location to apply verdicts" % af, file=sys.stderr)
     reviews = raw.get("reviews", []) if isinstance(raw, dict) else raw  # validate() rejects anything that is not a list
     by_id = {r["id"]: r for r in doc["results"]}
     arch = load_architecture(out, cfg)
     node_ids = {n["id"] for n in arch["nodes"]}
-    finding_ids = {f["id"] for r in doc["results"] for f in r["findings"]}
+    finding_ids = {r["id"]: {f["id"] for f in r["findings"]} for r in doc["results"]}
     accepted, errors = V.validate(reviews, set(by_id), root, finding_ids, node_ids)
     docs = doc["meta"].get("doc_files", [])
     stale, fresh = [], []
-    state = V.load_state(out)
+    state = V.load_state(out) if trust_out else {}
     for rv in accepted:
         fp = V.fingerprint(rv, root, docs, VERSION)
         pinned = rv.get("fingerprint") or state.get(V.verdict_key(rv))
         if pinned and pinned != fp:
             stale.append({"check": rv["check"], "message": "evidence changed since this verdict; re-review"})
-            continue
+            if rv["status"] != "fail":
+                continue
+            # a stale fail keeps blocking until someone re-reviews it; only a stale pass is dropped
+            rv = dict(rv, rationale="%s (stale: evidence changed, re-review)" % (rv.get("rationale") or rv.get("evidence")))
         state.setdefault(V.verdict_key(rv), fp)
         fresh.append(rv)
-    if not errors or force:
+    if (not errors or force) and trust_out:
         V.save_state(out, state)  # agent-findings.json is never rewritten
     assumed, warns = V.assumptions(cfg)
     for w in warns:
@@ -283,7 +319,7 @@ def merge(out, cfg, force=False):
         for e in errors:
             print("REJECTED %s: %s" % (e["where"], e["message"]), file=sys.stderr)
         if not force:
-            sys.exit("%d verdict(s) rejected. Fix agent-findings.json and re-run, or pass --force to render without them." % len(errors))
+            die("%d verdict(s) rejected. Fix agent-findings.json and re-run, or pass --force to render without them." % len(errors))
     for rv in fresh:
         r = by_id[rv["check"]]
         st = rv["status"]
@@ -337,35 +373,52 @@ def load_provenance():
     return json.load(open(p)).get("mappings", []) if os.path.exists(p) else []
 
 
+def _date(v):
+    try:
+        return datetime.date.fromisoformat(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def apply_suppressions(doc, cfg):
-    today = datetime.date.today().isoformat()
-    # inline markers: "nfr-magic: ignore <reason>" on the cited line or the two lines after it (IaC blocks put comments inside)
-    root = doc["meta"].get("root") or "."
+    today = datetime.date.today()
+    # inline marker: "nfr-magic: ignore <reason>" on the cited line, or alone on the comment line directly above it
+    root = os.path.realpath(doc["meta"].get("root") or ".")
     cache = {}
     for r in doc["results"]:
         for f in r["findings"]:
-            if f["status"] != "fail" or not f.get("file") or not f.get("line"):
+            if f["status"] != "fail" or not f.get("file") or not isinstance(f.get("line"), int):
                 continue
-            path = os.path.join(root, f["file"])
+            path = os.path.realpath(os.path.join(root, f["file"]))
+            if os.path.commonpath([root, path]) != root:  # an imported finding can cite any path
+                continue
             if path not in cache:
                 try:
                     cache[path] = open(path, encoding="utf-8", errors="ignore").read().splitlines()
                 except OSError:
                     cache[path] = []
             lines = cache[path]
-            for ln in range(f["line"] - 1, min(len(lines), f["line"] + 2)):
+            for ln in (f["line"] - 1, f["line"] - 2):
+                if not 0 <= ln < len(lines) or "ignore-file" in lines[ln]:
+                    continue
                 m = re.search(r"nfr-magic:\s*ignore\b[\s:-]*(.*)", lines[ln])
-                if m and "ignore-file" not in lines[ln]:
-                    reason = re.sub(r"^#\s*", "", lines[ln].split("nfr-magic:")[0].strip()).strip(" .") or m.group(1).strip() or "inline marker"
-                    f["status"] = "suppressed"
-                    f["suppression"] = {"reason": reason, "by": "inline marker", "file": f["file"], "line": ln + 1}
-                    break
-    for s in cfg.get("suppress", []):
-        if not s.get("reason"):
-            print("warn: suppression without reason ignored: %s" % s, file=sys.stderr)
-            continue
-        if s.get("expires") and s["expires"] < today:
-            print("warn: suppression expired %s: %s" % (s["expires"], s), file=sys.stderr)
+                if not m or (ln != f["line"] - 1 and not re.match(r"\s*(#|//|/\*|--|<!--)", lines[ln])):
+                    continue
+                reason = m.group(1).strip(" */->")
+                if not reason:
+                    print("warn: inline ignore without a reason not applied: %s:%d" % (f["file"], ln + 1), file=sys.stderr)
+                    continue
+                f["status"] = "suppressed"
+                f["suppression"] = {"reason": reason, "by": "inline marker", "file": f["file"], "line": ln + 1}
+                break
+    for s in cfg.get("suppress") or []:
+        exp = _date(s.get("expires"))
+        why = ("needs a target: check, finding or path" if not any(isinstance(s.get(k), str) and s[k] for k in ("check", "finding", "path"))
+               else "needs reason and by (who approved it)" if not (s.get("reason") and s.get("by"))
+               else "needs expires as a real date, YYYY-MM-DD" if not exp
+               else "expired %s" % exp if exp < today else None)
+        if why:
+            print("warn: suppression not applied (%s): %s" % (why, json.dumps(s)[:200]), file=sys.stderr)
             continue
         for r in doc["results"]:
             if s.get("check") and s["check"] != r["id"]:
@@ -378,7 +431,7 @@ def apply_suppressions(doc, cfg):
                 if s.get("path") and not (f.get("file") and fnmatch.fnmatch(f["file"], s["path"])):
                     continue
                 f["status"] = "suppressed"
-                f["suppression"] = {"reason": s["reason"], "expires": s.get("expires"), "by": s.get("by")}
+                f["suppression"] = {"reason": s["reason"], "expires": s["expires"], "by": s["by"]}
 
 
 def summarise(doc, std, cat):
@@ -422,7 +475,8 @@ def summarise(doc, std, cat):
 
 
 def finish(args, cfg):
-    doc = merge(args.out, cfg, force=getattr(args, "force", False))
+    doc = merge(args.out, cfg, force=getattr(args, "force", False),
+                trust_out=not (getattr(args, "cmd", None) == "ci" and not getattr(args, "reviews", None)))
     render.write_all(doc, args.out)
     s = doc["summary"]
     print("NFR Magic %s  standards=%s" % (VERSION, ",".join(doc["meta"]["standards"])))
@@ -453,8 +507,13 @@ def _baseline(args, doc):
     if getattr(args, "base", None):
         m = doc["meta"]
         argv = ["--standards", ",".join(m["standards"]), "--inputs", ",".join(m["inputs"])]
-        if getattr(args, "tf_plan", None):
-            argv += ["--tf-plan", args.tf_plan]
+        # imports are not forwarded: scanner output describes the head, so with --base an imported finding is always new.
+        # To compare them, keep the default branch's findings.json and pass it as --baseline.
+        for flag, val in (("--tf-plan", getattr(args, "tf_plan", None)), ("--config", getattr(args, "config", None))):
+            if val:
+                argv += [flag, os.path.abspath(val)]
+        if getattr(args, "ignore", None):
+            argv += ["--ignore"] + list(args.ignore)
         return DF.baseline_from_ref(m["root"], args.base, argv)
     return None
 
@@ -464,18 +523,26 @@ def run_diff(args):
     from . import diff as DF
     p = os.path.join(args.out, "findings.json")
     if not os.path.exists(p):
-        sys.exit("No findings.json in %s. Run scan first." % args.out)
+        die("No findings.json in %s. Run scan first." % args.out)
     doc = json.load(open(p, encoding="utf-8"))
     base = _baseline(args, doc)
     if base is None:
-        sys.exit("Give --baseline FILE (an earlier findings.json) or --base REF (a git ref to scan).")
+        die("Give --baseline FILE (an earlier findings.json) or --base REF (a git ref to scan).")
     d = DF.compare(base, doc)
     th = SEV_RANK[args.fail_on]
-    blocking = [f for f in d["new"] if SEV_RANK.get(f["severity"], 9) <= th]
+    if getattr(args, "strict", False):
+        was = {r["id"] for r in base.get("results", []) if r["status"] in UNRESOLVED}
+        d["new"] += [{"check": r["id"], "severity": r["severity"], "message": "unresolved: " + r["status"], "file": None, "line": None}
+                     for r in doc["results"] if r["status"] in UNRESOLVED and r["id"] not in was]
+    blocking = [f for f in d["new"] if SEV_RANK.get(f["severity"], 0) <= th]
     json.dump({"new": d["new"], "fixed": d["fixed"], "unchanged": d["unchanged"], "fail_on": args.fail_on,
                "blocking": len(blocking)}, open(os.path.join(args.out, "diff.json"), "w", encoding="utf-8"), indent=1)
     cpath = args.comment or os.path.join(args.out, "pr-comment.md")
     open(cpath, "w", encoding="utf-8").write(DF.comment(d, args.fail_on, blocking, doc, args.report_url))
+    if getattr(args, "json", False):
+        print(json.dumps({"passed": not blocking, "fail_on": args.fail_on, "new": d["new"], "fixed": d["fixed"],
+                          "unchanged": d["unchanged"], "blocking": len(blocking)}, indent=1))
+        return 1 if blocking else 0
     print("diff: %d new, %d fixed, %d unchanged · %d new at or above %s" % (len(d["new"]), len(d["fixed"]), d["unchanged"],
                                                                           len(blocking), args.fail_on))
     for f in blocking[:20]:
@@ -488,20 +555,33 @@ def run_diff(args):
 def run_gate(args):
     p = os.path.join(args.out, "findings.json")
     if not os.path.exists(p):
-        sys.exit("No findings.json in %s. Run scan first." % args.out)
+        die("No findings.json in %s. Run scan first." % args.out)
     doc = json.load(open(p))
+    # catches a hand-edited file, not a determined forger: the hash is unsigned. In CI use `ci`, which never reads it back.
+    meta = dict(doc.get("meta") or {})
+    sha = meta.pop("sha256", None)
+    meta.pop("run_id", None)
+    if hashlib.sha256(json.dumps(dict(doc, meta=meta), sort_keys=True, separators=(",", ":")).encode()).hexdigest() != sha:
+        die("findings.json in %s was changed after it was written. Run: nfr-magic report --out %s" % (args.out, args.out))
+    sup = [f["suppression"] for r in doc["results"] for f in r["findings"] if f["status"] == "suppressed" and f.get("suppression")]
+    if sup:
+        inline = sum(1 for x in sup if x.get("by") == "inline marker")
+        print("%d suppressed (%d inline, %d config)" % (len(sup), inline, len(sup) - inline), file=sys.stderr)
     if getattr(args, "baseline", None) or getattr(args, "base", None):
         return run_diff(args)
     th = SEV_RANK[args.fail_on]
     blocking = []
+    if not doc["meta"].get("files_scanned"):
+        blocking.append(("SCAN", {"severity": "critical", "message": "nothing was scanned: check the path and ignore globs", "file": None, "line": None}))
     for r in doc["results"]:
         for f in r["findings"]:
-            if f["status"] == "fail" and SEV_RANK.get(f["severity"], 9) <= th:
+            # an unknown status or severity blocks: only what the tool wrote itself can clear a finding
+            if f["status"] not in CLOSED and SEV_RANK.get(f["severity"], 0) <= th:
                 blocking.append((r["id"], f))
-        if args.strict and r["status"] in ("needs_review", "not_found", "not_determinable") and SEV_RANK[r["severity"]] <= th:
+        if args.strict and r["status"] in UNRESOLVED and SEV_RANK.get(r["severity"], 0) <= th:
             blocking.append((r["id"], {"severity": r["severity"], "message": "unresolved: " + r["status"], "file": None, "line": None}))
     for f in doc.get("external", []):
-        if SEV_RANK[f["severity"]] <= th:
+        if SEV_RANK.get(f["severity"], 0) <= th:
             blocking.append(("EXTERNAL", f))
     if getattr(args, "json", False):
         print(json.dumps({"passed": not blocking, "fail_on": args.fail_on, "blocking": [
@@ -550,7 +630,7 @@ def run_explain(args):
     std, checks, _ = load_catalogue()
     c = next((c for c in checks if c["id"].lower() == args.check.lower()), None)
     if not c:
-        sys.exit("Unknown check %s" % args.check)
+        die("Unknown check %s" % args.check)
     stds = resolve_standards(args.standards or "all", std)
     print("%s  %s  [%s, %s]\n" % (c["id"], c["title"], c["severity"], c["method"]))
     print("Requirement: %s\n\nHow to verify: %s\n\nFix: %s\n" % (c["requirement"], c["verify"], c["fix"]))
@@ -612,7 +692,7 @@ def run_verify(args):
     std, checks, _ = load_catalogue()
     sp = os.path.join(args.out, "scan.json")
     if not os.path.exists(sp):
-        sys.exit("No scan.json in %s. Run scan first." % args.out)
+        die("No scan.json in %s. Run scan first." % args.out)
     doc = json.load(open(sp))
     cfg = doc.get("config") or {}
     by_id = {r["id"]: r for r in doc["results"]}
@@ -698,7 +778,7 @@ def run_summary(args):
     """The short reply an agent should give the user."""
     p = os.path.join(args.out, "findings.json")
     if not os.path.exists(p):
-        sys.exit("No findings.json. Run report first.")
+        die("No findings.json. Run report first.")
     doc = json.load(open(p))
     s = doc["summary"]
     fs = s["findings_by_severity"]
@@ -754,7 +834,7 @@ def run_export(args):
     from . import exporters
     p = os.path.join(args.out, "findings.json")
     if not os.path.exists(p):
-        sys.exit("No findings.json. Run report first.")
+        die("No findings.json. Run report first.")
     doc = json.load(open(p))
     path = exporters.export(doc, args.format, args.out, account=args.account, region=args.region)
     print("wrote %s" % path)
@@ -797,14 +877,14 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {persist-credentials: false, fetch-depth: 0}
-      - uses: wilfgrainger/nfr-magic@main  # replace main with a release commit SHA
+      - uses: wilfgrainger/nfr-magic@v%(version)s  # for a stricter pin, use that tag's commit SHA
         with:
           standards: %(standards)s
           fail-on: %(fail_on)s
 """
 
 GITLAB = """include:
-  - remote: https://raw.githubusercontent.com/wilfgrainger/nfr-magic/main/ci-templates/gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/wilfgrainger/nfr-magic/v%(version)s/ci-templates/gitlab-ci.yml
 variables:
   NFR_STANDARDS: %(standards)s
   NFR_FAIL_ON: %(fail_on)s
@@ -829,7 +909,7 @@ def run_init(args):
         open(p, "w", encoding="utf-8").write(text)
         written.append(rel)
     put(".nfr-magic.json", json.dumps(cfg, indent=2) + "\n")
-    vals = {"standards": args.standards, "fail_on": args.fail_on}
+    vals = {"standards": args.standards, "fail_on": args.fail_on, "version": VERSION}
     if args.ci == "github":
         put(".github/workflows/nfr-magic.yml", WORKFLOW % vals)
     elif args.ci == "gitlab":
@@ -873,7 +953,7 @@ def _emit(args, data, text):
 def cmd_bench(a):
     from . import bench
     if not os.path.exists(os.path.join(a.corpus, "expected.json")):
-        sys.exit("No corpus at %s (it ships in the source repo, not the wheel)." % a.corpus)
+        die("No corpus at %s (it ships in the source repo, not the wheel)." % a.corpus)
     prec, rec, tot, misses, text = bench.run(a.corpus, a.write)
     print("precision %.0f%%  recall %.0f%%  (tp %d fn %d fp %d tn %d)" % (prec*100, rec*100, tot["tp"], tot["fn"], tot["fp"], tot["tn"]))
     for m in misses:
@@ -916,7 +996,8 @@ def main(argv=None):
     p.set_defaults(fn=run_ci)
     p = sub.add_parser("diff", help="compare with a baseline and write a PR comment; fail on new findings only")
     p.add_argument("--out", default=".nfr-magic"); p.add_argument("--fail-on", default="high", choices=SEV_ORDER[:4])
-    p.add_argument("--tf-plan"); baseline_args(p); p.set_defaults(fn=run_diff)
+    p.add_argument("--tf-plan"); p.add_argument("--strict", action="store_true"); p.add_argument("--json", action="store_true")
+    baseline_args(p); p.set_defaults(fn=run_diff)
     p = sub.add_parser("report"); p.add_argument("--out", default=".nfr-magic"); p.add_argument("--config")
     p.add_argument("--architecture"); p.add_argument("--reviews"); p.add_argument("--force", action="store_true")
     p.set_defaults(fn=run_report)
@@ -954,7 +1035,8 @@ def main(argv=None):
     p.add_argument("--min-precision", type=float, default=0); p.add_argument("--min-recall", type=float, default=0)
     p.set_defaults(fn=cmd_bench)
     p = sub.add_parser("mcp", help="run the MCP server over stdio")
-    p.set_defaults(fn=lambda a: __import__("nfr_magic.mcp", fromlist=["serve"]).serve())
+    p.add_argument("--root", help="folder the server may read and write under (default: where it was started)")
+    p.set_defaults(fn=lambda a: __import__("nfr_magic.mcp", fromlist=["serve"]).serve(root=a.root))
     p = sub.add_parser("catalogue"); p.add_argument("--standards"); p.add_argument("--output")
     p.set_defaults(fn=run_catalogue)
     p = sub.add_parser("validate"); p.set_defaults(fn=run_validate)

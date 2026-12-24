@@ -16,7 +16,7 @@ NFR Magic checks a system against 69 non-functional requirements and maps each g
 
 Everything is self-contained: Python 3.9+ standard library and one HTML file. No other skills, packages or network access.
 
-`SKILL_DIR` is the folder containing this file. Run `python3 SKILL_DIR/scripts/nfr_magic.py <command>`. If installed (`pip install git+https://github.com/wilfgrainger/nfr-magic`), `nfr-magic <command>` is the same tool. If an `nfr-magic` MCP server is connected, its tools (`nfr_scan`, `nfr_status`, `nfr_get_review_item`, `nfr_record_verdict`, `nfr_render`) do the same steps.
+`SKILL_DIR` is the folder containing this file. Run `python3 SKILL_DIR/scripts/nfr_magic.py <command>`. If installed (`pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb`), `nfr-magic <command>` is the same tool. If an `nfr-magic` MCP server is connected, its tools (`nfr_scan`, `nfr_status`, `nfr_get_review_item`, `nfr_record_verdict`, `nfr_render`) do the same steps.
 
 ## Safety rules (always)
 
@@ -139,7 +139,9 @@ Read `references/checks.md` and `references/review-method.md`. Assess check by c
 ```
 
 - `assume` records compensating controls that live outside the repo. Each needs evidence or an external reference and an owner. They are shown as assumptions, never as detected.
-- Suppressions need a reason; expired ones stop applying; suppressed findings stay visible. An inline `nfr-magic: ignore <reason>` comment on or just below the cited line suppresses that finding.
+- A suppression needs a target (`check`, `finding` or `path`), a `reason`, `by` (who approved it) and `expires` as a real date (YYYY-MM-DD). Anything less is not applied. Expired ones stop applying; suppressed findings stay visible and are counted in the gate output and the PR comment.
+- An inline `nfr-magic: ignore <reason>` comment on the cited line, or alone on the comment line directly above it, suppresses that finding. The reason is required.
+- With `--base`, the config (suppressions, assumptions, ignore globs) is read from the base branch, so a pull request cannot wave through its own findings. `ci` also ignores any verdict file already in the output folder: pass `--reviews FILE` from a trusted location.
 
 ## Outputs (in `--out`)
 

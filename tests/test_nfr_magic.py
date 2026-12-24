@@ -330,7 +330,7 @@ class MCP(Base):
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nfr_record_verdicts",
                                                                               "arguments": {"out": self.out, "verdicts": [good, bad]}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": {"uri": "nfr-magic://queue?out=" + self.out}}]
-        p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp"], input="\n".join(json.dumps(m) for m in msgs) + "\n",
+        p = subprocess.run([sys.executable, "-m", "nfr_magic", "mcp", "--root", self.tmp], input="\n".join(json.dumps(m) for m in msgs) + "\n",
                            capture_output=True, text=True, cwd=ROOT, timeout=60)
         out = {m["id"]: m for m in (json.loads(l) for l in p.stdout.splitlines() if l.strip())}
         self.assertNotEqual(out[1]["result"]["protocolVersion"], "1999-01-01")

@@ -123,6 +123,11 @@ def validate(reviews, selected, root, finding_ids, node_ids):
             errs.append("severity %r is not one of %s." % (rv["severity"], ", ".join(SEVERITIES)))
         elif rv.get("severity") is not None:
             rv["severity"] = str(rv["severity"]).lower()
+        own = finding_ids.get(cid, ()) if isinstance(finding_ids, dict) else finding_ids
+        if rv.get("false_positives") and (not rv.get("file") or rv.get("line") is None
+                                           or len(re.sub(r"\W", "", rv.get("quote") or "")) < MIN_QUOTE):
+            errs.append("dismissing a finding as a false positive needs evidence: cite file, line and quote "
+                        "(at least %d characters) that show why it is not a real finding." % MIN_QUOTE)
         if st in ("na", "not_determinable") and not rv.get("rationale"):
             errs.append("rationale is required for %s: say why it does not apply, or what evidence is missing." % st)
         if rv.get("file"):
@@ -146,6 +151,8 @@ def validate(reviews, selected, root, finding_ids, node_ids):
                         ln = None
                     if ln is not None and not (1 <= ln <= max(1, len(lines))):
                         errs.append("line %d is outside %s (%d lines)." % (ln, rv["file"], len(lines)))
+                    elif ln is not None:
+                        rv["line"] = ln  # a digit string is accepted; store the number so later arithmetic works
                 if rv.get("quote"):
                     q = _norm(rv["quote"])
                     if ln and 1 <= ln <= len(lines):
@@ -157,7 +164,7 @@ def validate(reviews, selected, root, finding_ids, node_ids):
                     elif q not in _norm(" ".join(lines)):
                         errs.append("quote not found in %s. Copy the exact text (whitespace may differ)." % rv["file"])
         for fp in rv.get("false_positives") or []:
-            if fp not in finding_ids:
+            if fp not in own:
                 errs.append("false_positives entry %r is not a finding ID for this check." % fp)
         if rv.get("node") and rv["node"] not in node_ids:
             errs.append("node %r is not on the map. Use an ID from architecture.derived.json or your architecture.json." % rv["node"])
@@ -176,12 +183,20 @@ def assumptions(cfg):
     today = datetime.date.today().isoformat()
     out, warns = [], []
     for a in cfg.get("assume", []) or []:
-        if not a.get("check") or not (a.get("evidence") or a.get("external_ref")) or not a.get("by"):
-            warns.append("assumption ignored (needs check, evidence or external_ref, and by): %s" % a)
+        if not a.get("check") or not (a.get("evidence") or a.get("external_ref")) or not a.get("by") \
+                or a.get("status", "pass") not in ("pass", "partial") \
+                or not all(isinstance(a.get(k, ""), str) for k in ("check", "evidence", "external_ref", "by", "confidence")):
+            warns.append("assumption ignored (needs check, evidence or external_ref, by, and status pass or partial): %s" % a)
             continue
-        if a.get("expires") and a["expires"] < today:
-            warns.append("assumption expired %s for %s" % (a["expires"], a["check"]))
-            continue
+        if a.get("expires") is not None:
+            try:
+                expired = datetime.date.fromisoformat(a["expires"]).isoformat() < today
+            except (TypeError, ValueError):
+                warns.append("assumption ignored (expires must be a real date, YYYY-MM-DD): %s" % a)
+                continue
+            if expired:
+                warns.append("assumption expired %s for %s" % (a["expires"], a["check"]))
+                continue
         out.append({"check": a["check"], "status": a.get("status", "pass"), "confidence": a.get("confidence", "medium"),
                     "external_ref": a.get("external_ref") or a.get("evidence"), "evidence": a.get("evidence") or a.get("external_ref"),
                     "rationale": "Assumed by %s%s: %s" % (a["by"], " until " + a["expires"] if a.get("expires") else "",
