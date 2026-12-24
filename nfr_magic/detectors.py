@@ -17,6 +17,7 @@ DOC_EXT = {".md", ".mdx", ".adoc", ".rst"}
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "Pipfile.lock",
              "go.sum", "Gemfile.lock", "Cargo.lock", "composer.lock", "packages.lock.json", "bun.lockb", "bun.lock"}
 MAX_BYTES = 2_000_000
+MAX_LINE = 5000  # regex passes read this much of a line: minified or hostile single-line files must not go quadratic
 
 
 PLATFORM_FILES = {"wrangler.toml": "cloudflare-workers", "wrangler.json": "cloudflare-workers", "wrangler.jsonc": "cloudflare-workers",
@@ -68,6 +69,7 @@ class Context:
         self.inputs = set(inputs)
         self.ignore = list(ignore)
         self._text = {}
+        self._scan = {}
         self._lines = {}
         self.files = []
         self.skipped = []  # (file, reason): read nothing from these, and say so
@@ -101,10 +103,12 @@ class Context:
             "cloudbuild.yaml", ".travis.yml") or f.startswith(".circleci/") or f.startswith(".buildkite/")]
         self.docs = [f for f in self.files if os.path.splitext(f)[1] in DOC_EXT
                      or (f.endswith(".txt") and (f.startswith("docs/") or "/docs/" in f))]
-        self.tf = [f for f in self.files if f.endswith(".tf")]
+        self.tf = [f for f in self.files if f.endswith((".tf", ".tf.json"))]
         self.cfn = [f for f in self.files if self._is_cfn(f)]
         self.resources = []
         self.tf_modules = []
+        self.tf_module_res = []  # module calls as pseudo-resources: only their literal arguments can be read
+        self.parse_errors = []
         if tf_plan:  # resolved values with modules expanded: replaces the regex parse of .tf files
             rel = os.path.relpath(os.path.abspath(tf_plan), self.root).replace("\\", "/")
             try:
@@ -115,9 +119,21 @@ class Context:
                                 % (tf_plan, e))
         else:
             for f in self.tf:
-                t = self.text(f)
-                self.resources += parse_tf(f, t)
-                self.tf_modules += [(f, line_of(t, m.start()), m.group(1)) for m in re.finditer(r'^\s*module\s+"([^"]+)"\s*\{', t, re.M)]
+                if f.endswith(".json"):
+                    try:
+                        res, mods = parse_tf_json(f, self.text(f))
+                    except (ValueError, AttributeError, TypeError) as e:
+                        self.parse_errors.append((f, str(e)))
+                        continue
+                else:
+                    t = _tf_uncomment(self.text(f))
+                    res = parse_tf(f, t)
+                    mods = [{"kind": "tf", "tftype": "module", "type": "module", "name": m.group(1), "file": f,
+                             "line": line_of(t, m.start(1)), "props": None, "text": t[m.end():_match_brace(t, m.end()) - 1]}
+                            for m in re.finditer(r'^\s*module\s+"([^"]+)"\s*\{', t, re.M)]
+                self.resources += res
+                self.tf_module_res += mods
+                self.tf_modules += [(m["file"], m["line"], m["name"]) for m in mods]
         # IaC this tool does not read, so silence is not mistaken for a pass
         self.out_of_scope = {}
         for f in self.tf:
@@ -125,20 +141,33 @@ class Context:
                 self.out_of_scope[m.group(2)] = self.out_of_scope.get(m.group(2), 0) + 1
         for f in self.files:
             plat = PLATFORM_FILES.get(os.path.basename(f))
+            if plat == "google-app-engine" and not re.search(r"(?m)^runtime:", self.text(f)):
+                plat = None  # app.yaml is also a common name for a Kubernetes manifest
             if plat:
                 self.out_of_scope[plat] = self.out_of_scope.get(plat, 0) + 1
             if f.endswith(".bicep") or (f.endswith(".json") and "deploymentTemplate.json" in self.text(f)[:400]):
                 self.out_of_scope["azure-arm/bicep"] = self.out_of_scope.get("azure-arm/bicep", 0) + 1
-        self.parse_errors = []
         for f in self.cfn:
             try:
-                self.resources += parse_cfn(f, self.text(f))
+                self.resources += parse_cfn(f, self.text(f), self.parse_errors)
             except Exception as e:  # one unreadable template must not stop the review
                 self.parse_errors.append((f, str(e)))
-        self.k8s = []
+        patches = set()  # kustomize patch files are fragments of a workload, not workloads
         for f in self.files:
-            if f.endswith((".yml", ".yaml")) and not f.startswith(".github/") and f not in self.cfn:
-                self.k8s += parse_k8s(f, self.text(f))
+            if os.path.basename(f) in ("kustomization.yaml", "kustomization.yml"):
+                blk = "".join(_yaml_block(self.text(f), k) or "" for k in ("patches", "patchesStrategicMerge"))
+                patches |= {os.path.normpath(os.path.join(os.path.dirname(f), p)).replace("\\", "/")
+                            for p in re.findall(r"(?m)^\s*-\s*(?:path:\s*)?['\"]?([\w./-]+\.ya?ml)", blk)}
+        self.k8s, unrendered = [], []
+        for f in self.files:
+            if f.endswith((".yml", ".yaml")) and not f.startswith(".github/") and f not in self.cfn and f not in patches:
+                self.k8s += parse_k8s(f, self.text(f), unrendered)
+        if unrendered:
+            self.out_of_scope["helm-template"] = len(unrendered)
+        # no pass without sight: reasons a clean IaC or Kubernetes result would be a guess
+        self.blind_iac = (["%d Terraform module call(s) not expanded (run with --tf-plan)" % len(self.tf_modules)]
+                          if self.tf_modules else []) + ["%s: %s" % e for e in self.parse_errors]
+        self.blind_k8s = ["%d Helm template document(s) not rendered (scan `helm template` output)" % len(unrendered)] if unrendered else []
         self.text_files = [f for f in self.files if os.path.splitext(f)[1] in CODE_EXT | CONFIG_EXT | DOC_EXT
                            or f.endswith((".tf", ".tfvars", ".sh", ".ps1", ".txt")) or f in self.dockerfiles
                            or os.path.basename(f).startswith(".env")]
@@ -162,6 +191,16 @@ class Context:
                 self._text[rel] = ""
         return self._text[rel]
 
+    def scan_text(self, rel):
+        """text() with the tail of over-long lines blanked (offsets kept), for regex passes."""
+        if rel not in self._scan:
+            t = self.text(rel)
+            if any(len(l) > MAX_LINE for l in t.split("\n")):
+                t = "\n".join(l[:MAX_LINE] + " " * (len(l) - MAX_LINE) for l in t.split("\n"))
+                self.skipped.append((rel, "line longer than %d characters: its tail was not scanned" % MAX_LINE))
+            self._scan[rel] = t
+        return self._scan[rel]
+
     def _is_cfn(self, f):
         if f.endswith(".template.json"):
             return True
@@ -171,7 +210,7 @@ class Context:
         return "AWSTemplateFormatVersion" in t or bool(re.search(r"""["']?Type["']?\s*:\s*["']?AWS::""", t))
 
     def has_iac(self):
-        return bool(self.resources)
+        return bool(self.resources or self.tf_modules)
 
     def res(self, *types):
         return [r for r in self.resources if r["type"] in types]
@@ -181,14 +220,45 @@ def line_of(text, idx):
     return text.count("\n", 0, idx) + 1
 
 
+def _sighted(fn):
+    """No pass without sight: a clean result becomes needs_review when IaC this detector would read was not parsed."""
+    def run(ctx):
+        hits = fn(ctx)
+        why = ctx.blind_k8s if fn.__name__.startswith("det_k8s") else ctx.blind_iac
+        if why and all(h["status"] in ("pass", "na") for h in hits):
+            return [Hit("needs_review", message="Not checked: " + "; ".join(why), confidence="low")]
+        return hits
+    run.__name__ = fn.__name__
+    return run
+
+
+def _clean(ctx, exts, msg):
+    """The clean result of a code detector: pass only when it has a rule for every language present."""
+    other = sorted({os.path.splitext(f)[1] for f in ctx.code if not is_test_path(f)} - set(exts))
+    if other:
+        return [Hit("needs_review", message="No rule for %s files: not checked" % ", ".join(other), confidence="low")]
+    return [Hit("pass", message=msg)]
+
+
+def _call_args(text, start):
+    """Text of a call's arguments from just after its opening parenthesis to the matching close."""
+    depth, i = 1, start
+    while i < min(len(text), start + 2000) and depth:
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+    return text[start:i]
+
+
 def grep(ctx, files, pattern, flags=re.I, skip_tests=True, per_file_limit=20):
     rx = re.compile(pattern, flags)
     out = []
     for f in dict.fromkeys(files):
         if skip_tests and is_test_path(f):
             continue
-        t = ctx.text(f)
+        t = ctx.scan_text(f)
         if "nfr-magic: ignore-file" in t[:600]:
+            if (f, "nfr-magic: ignore-file marker") not in ctx.skipped:
+                ctx.skipped.append((f, "nfr-magic: ignore-file marker"))
             continue
         n, seen = 0, set()
         offs, lines = None, None
@@ -200,8 +270,6 @@ def grep(ctx, files, pattern, flags=re.I, skip_tests=True, per_file_limit=20):
                 continue
             seen.add(ln)
             line = lines[ln - 1] if ln <= len(lines) else ""
-            if re.search(r"nfr-magic:\s*ignore", line):
-                continue
             out.append((f, ln, line.strip()[:200], m))
             n += 1
             if n >= per_file_limit:
@@ -276,6 +344,52 @@ def _match_brace(text, start):
     return i
 
 
+_TF_TOK = re.compile(r'"|#|//|/\*|<<-?[ \t]*(\w+)[ \t]*\n')
+
+
+def _tf_uncomment(text):
+    """HCL with comments blanked out (length and newlines kept, so offsets hold). Strings and heredocs are left alone."""
+    out, i, n = [], 0, len(text)
+    while True:
+        m = _TF_TOK.search(text, i)
+        if not m:
+            break
+        s, tok, blank = m.start(), m.group(0), False
+        if tok == '"':
+            j = s + 1
+            while j < n and text[j] not in '"\n':
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+        elif m.group(1):
+            end = re.compile(r"^[ \t]*%s[ \t]*$" % m.group(1), re.M).search(text, m.end())
+            j = end.end() if end else n
+        else:
+            j = text.find("*/", s + 2) if tok == "/*" else text.find("\n", s)
+            j, blank = n if j < 0 else j + (2 if tok == "/*" else 0), True
+        out += [text[i:s], re.sub(r"[^\n]", " ", text[s:j]) if blank else text[s:j]]
+        i = j
+    return "".join(out) + text[i:]
+
+
+def parse_tf_json(f, text):
+    """Resources and module calls from Terraform JSON syntax (*.tf.json), rendered as HCL-like text for the detectors.
+    shortcut: a nested block written as one JSON object (not a list) reads as an attribute; handle it if such files turn up."""
+    doc = json.loads(text)
+    res, mods = [], []
+    for block in ("resource", "data"):
+        for tftype, named in (doc.get(block) or {}).items():
+            for name, vals in named.items():
+                vals = vals[0] if isinstance(vals, list) and vals else vals
+                res.append({"kind": "tf", "block": block, "tftype": tftype, "type": TF_TO_CFN.get(tftype, tftype), "name": name,
+                            "file": f, "line": line_of(text, max(0, text.find('"%s"' % name))), "end": None, "props": None,
+                            "text": _hcl(vals)})
+    for name, vals in (doc.get("module") or {}).items():
+        vals = vals[0] if isinstance(vals, list) and vals else vals
+        mods.append({"kind": "tf", "tftype": "module", "type": "module", "name": name, "file": f,
+                     "line": line_of(text, max(0, text.find('"%s"' % name))), "props": None, "text": _hcl(vals)})
+    return res, mods
+
+
 def parse_tf(f, text):
     out = []
     for m in _TF_HEAD.finditer(text):
@@ -283,7 +397,7 @@ def parse_tf(f, text):
         body = text[m.end():end - 1]
         out.append({"kind": "tf", "block": m.group(1), "tftype": m.group(2),
                     "type": TF_TO_CFN.get(m.group(2), m.group(2)), "name": m.group(3), "file": f,
-                    "line": line_of(text, m.start()), "end": line_of(text, end), "props": None, "text": body})
+                    "line": line_of(text, m.start(1)), "end": line_of(text, end), "props": None, "text": body})
     return out
 
 
@@ -350,6 +464,32 @@ def tf_blocks(body, name):
     return out
 
 
+def tf_rule_blocks(body, name):
+    """Nested blocks in the shapes HCL allows: name { }, dynamic "name" { content { } } and name = [{ }, ...]."""
+    out = tf_blocks(body, name)
+    for m in re.finditer(r'^\s*dynamic\s+"%s"\s*\{' % name, body, re.M):
+        out += tf_blocks(body[m.end():_match_brace(body, m.end()) - 1], "content")
+    for m in re.finditer(r'^\s*%s\w*\s*=\s*\[' % name, body, re.M):
+        i = m.end()
+        while True:
+            i += len(body[i:]) - len(body[i:].lstrip(" \t\r\n,"))
+            if body[i:i + 1] != "{":
+                break
+            end = _match_brace(body, i + 1)
+            out.append(body[i + 1:end - 1])
+            i = end
+    return out
+
+
+def _yaml_block(text, key, ind=r"[ \t]*"):
+    """The indented block under `key:` in block-style YAML (regex only), or None."""
+    m = re.search(r"^(%s)%s:[ \t]*(?:#[^\n]*)?\n" % (ind, re.escape(key)), text, re.M)
+    if not m:
+        return None
+    stop = re.compile(r"^[ \t]{0,%d}[^\s#-]" % len(m.group(1)), re.M).search(text, m.end())
+    return text[m.end():stop.start() if stop else len(text)]
+
+
 def _yaml_loader():
     try:
         import yaml  # optional
@@ -372,7 +512,7 @@ def _yaml_loader():
 _YAML = _yaml_loader()
 
 
-def parse_cfn(f, text):
+def parse_cfn(f, text, errors=None):
     doc = None
     try:
         doc = json.loads(text)
@@ -393,32 +533,48 @@ def parse_cfn(f, text):
                         "deletion_policy": r.get("DeletionPolicy"), "text": json.dumps(r, default=str)})
         return out
     # fallback: indentation-based extraction of YAML resources (no PyYAML)
-    for m in re.finditer(r"^( {2,4})([A-Za-z0-9]+):\s*\n\1\s+Type:\s*['\"]?(AWS::[\w:]+)", text, re.M):
-        ind = len(m.group(1))
-        rest = text[m.end():]
-        stop = re.search(r"^ {0,%d}\S" % ind, rest, re.M)
-        block = rest[:stop.start()] if stop else rest
-        out.append({"kind": "cfn", "type": m.group(3), "name": m.group(2), "file": f,
-                    "line": line_of(text, m.start()), "props": None, "deletion_policy": None,
+    sec = _yaml_block(text, "Resources", "") or text
+    ind = re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)*([ \t]+)", sec)
+    ind = ind.group(1) if ind else "  "
+    for m in re.finditer(r"^%s([A-Za-z0-9]+):[ \t]*(?:#[^\n]*)?\n" % ind, sec, re.M):
+        block = _yaml_block(sec, m.group(1), ind)
+        tm = re.search(r"^\s+Type:\s*['\"]?(AWS::[\w:]+)", block, re.M)  # Type need not be the first key
+        if not tm:
+            continue
+        dp = re.search(r"^\s+DeletionPolicy:\s*['\"]?(\w+)", block, re.M)
+        out.append({"kind": "cfn", "type": tm.group(1), "name": m.group(1), "file": f,
+                    "line": line_of(text, text.find(m.group(0))), "props": None, "deletion_policy": dp and dp.group(1),
                     "text": block})
+    n = len(re.findall(r"""["']?\bType["']?\s*:\s*["']?AWS::""", sec))
+    if errors is not None and n > len(out):
+        errors.append((f, "read %d of %d resources (install PyYAML to read every CloudFormation YAML shape)" % (len(out), n)))
     return out
 
 
 K8S_WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod", "Job", "CronJob")
 
 
-def parse_k8s(f, text):
-    """Kubernetes objects from plain manifests or `helm template` output (multi-document YAML, regex only)."""
-    if "apiVersion:" not in text or "kind:" not in text or "{{" in text:  # raw Helm templates need rendering first
+def parse_k8s(f, text, unrendered=None):
+    """Kubernetes objects from plain manifests or `helm template` output (multi-document YAML, regex only).
+    Workload documents that are raw Helm templates need rendering first: they are appended to unrendered."""
+    if "apiVersion:" not in text or "kind:" not in text:
         return []
     out, pos = [], 0
     for doc in re.split(r"(?m)^---[^\n]*\n", text):
         start = text.find(doc, pos) if doc else pos
         pos = start + len(doc)
         km = re.search(r"(?m)^kind:\s*['\"]?(\w+)", doc)
-        if not km or not re.search(r"(?m)^apiVersion:", doc):
+        if not re.search(r"(?m)^apiVersion:", doc):
             continue
-        nm = re.search(r"(?m)^metadata:\s*\n(?:\s+.*\n)*?\s+name:\s*['\"]?([\w.-]+)", doc)
+        if "{{" in doc and (not km or km.group(1) in K8S_WORKLOADS):
+            if unrendered is not None:
+                unrendered.append((f, line_of(text, start)))
+            continue
+        if not km:
+            continue
+        # line by line: a nested quantifier here backtracked exponentially on metadata without a name (generateName)
+        meta = _yaml_block(doc, "metadata", "") or ""
+        nm = re.search(r"(?m)^%sname:\s*['\"]?([\w.-]+)" % re.match(r"[ \t]*", meta).group(0), meta)
         out.append({"kind": "k8s", "type": "K8s::" + km.group(1), "k8s_kind": km.group(1), "name": nm.group(1) if nm else km.group(1).lower(),
                     "file": f, "line": line_of(text, start), "end": line_of(text, pos), "text": doc, "offset": start})
     return out
@@ -438,6 +594,7 @@ def _workloads(ctx):
     return [r for r in ctx.k8s if r["k8s_kind"] in K8S_WORKLOADS]
 
 
+@_sighted
 def det_k8s_security_context(ctx):
     ws = _workloads(ctx)
     if not ws:
@@ -457,6 +614,7 @@ def det_k8s_security_context(ctx):
     return hits or [Hit("pass", message="%d workloads run non-root and unprivileged" % len(ws))]
 
 
+@_sighted
 def det_k8s_image_unpinned(ctx):
     ws = _workloads(ctx)
     if not ws:
@@ -471,6 +629,7 @@ def det_k8s_image_unpinned(ctx):
     return hits or [Hit("pass", message="Images pinned")]
 
 
+@_sighted
 def det_k8s_replicas(ctx):
     ws = [r for r in ctx.k8s if r["k8s_kind"] in ("Deployment", "StatefulSet")]
     if not ws:
@@ -493,6 +652,7 @@ def det_k8s_replicas(ctx):
     return hits or [Hit("pass", message="%d workloads are redundant" % len(ws))]
 
 
+@_sighted
 def det_k8s_limits(ctx):
     ws = _workloads(ctx)
     if not ws:
@@ -502,6 +662,7 @@ def det_k8s_limits(ctx):
     return hits or [Hit("pass", message="Workloads set resource limits")]
 
 
+@_sighted
 def det_k8s_network_policy(ctx):
     ws = _workloads(ctx)
     if not ws:
@@ -592,6 +753,9 @@ def det_secrets(ctx):
         (r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/\"']+:[^@\s/\"'$]{4,}@", "Credentials in connection string", "high", "medium"),
         (r"(?i)\b[a-z0-9_]*(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)[a-z0-9_]*[\"']?\s*[:=]\s*[\"']([^\"'\s]{8,})[\"']",
          "Credential assigned to a literal", "high", "medium"),
+        # unquoted KEY=value, .env files only
+        (r"(?im)^\s*(?:export\s+)?[a-z0-9_]*(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)[a-z0-9_]*=([^\s\"'][^\s\"']{7,})\s*$",
+         "Credential assigned to a literal", "high", "medium"),
     ]
     # placeholders are matched as whole words or obvious template syntax, so 'Latest2024!' is not a 'test' placeholder
     placeholder = re.compile(r"(?i)example|\b(changeme|change_me|dummy|placeholder|redacted|sample|fake|test|todo|none|null|"
@@ -600,7 +764,8 @@ def det_secrets(ctx):
     files = [f for f in ctx.text_files if os.path.basename(f) not in LOCKFILES]
     for rx, label, sev, conf in pats:
         literal = label == "Credential assigned to a literal"
-        for f, ln, line, m in grep(ctx, files, rx, flags=0, skip_tests=False):
+        scope = [f for f in files if os.path.basename(f).startswith(".env") or f.endswith(".env")] if rx is pats[-1][0] else files
+        for f, ln, line, m in grep(ctx, scope, rx, flags=0, skip_tests=False):
             val = m.group(0)
             secret = m.group(m.lastindex) if literal else val
             if placeholder.search(secret if literal else val):
@@ -617,7 +782,7 @@ def det_secrets(ctx):
                 hits.append(Hit("needs_review", f, ln, masked, label + " in %s: confirm it is not a real credential" % where, "medium", "low"))
             else:
                 hits.append(Hit("fail", f, ln, masked, label, conf, sev))
-    return hits
+    return hits or ([Hit("pass", message="%d files read; no credentials found" % len(files))] if files else [])
 
 
 REF_NAME = re.compile(r"(?i)(hash|(_|\b|(?<=[a-z]))(name|arn|id|ids|path|file|url|uri|header|field|env|var|ref|type|prefix|"
@@ -651,6 +816,7 @@ def _looks_secret(value, assignment):
     return classes >= 3 or _entropy(v) >= 3.5
 
 
+@_sighted
 def det_iam_wildcard(ctx):
     hits = []
     pol = [r for r in ctx.resources if r["type"] in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy", "AWS::IAM::Role",
@@ -658,9 +824,11 @@ def det_iam_wildcard(ctx):
            or (r["kind"] == "tf" and "policy" in r.get("tftype", ""))]
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
-    star_action = re.compile(r"""(["']?Action["']?\s*[:=]\s*\[?\s*["']\*["'])|(actions\s*=\s*\[\s*"\*"\s*\])""")
+    # "*" as the value or anywhere in the list: JSON, HCL, and YAML block lists
+    star = r"""["']?(?:%s)["']?\s*[:=]\s*(?:["']\*["']|\[[^\]]*["']\*["']|(?:[ \t]*\n[ \t]*-[^\n]*)*?[ \t]*\n[ \t]*-[ \t]*["']\*["'])"""
+    star_action, star_res = re.compile(star % "Action|actions"), re.compile(star % "Resource|resources")
     svc_star = re.compile(r"""["']([a-z0-9-]+):\*["']""")
-    star_res = re.compile(r"""(["']?Resource["']?\s*[:=]\s*\[?\s*["']\*["'])|(resources\s*=\s*\[\s*"\*"\s*\])""")
+    managed = re.compile(r"policy/(AdministratorAccess|PowerUserAccess|IAMFullAccess)\b")
     for r in pol:
         t = _strip_deny(r["text"])
         if star_action.search(t):
@@ -671,6 +839,9 @@ def det_iam_wildcard(ctx):
                            severity="critical" if svc in ("iam", "sts", "kms", "organizations") else "high"))
         elif re.search(r"iam:PassRole", t) and star_res.search(t):
             hits.append(rh(r, "fail", "iam:PassRole on Resource \"*\" (privilege escalation path)", severity="high"))
+        elif managed.search(t):
+            name = managed.search(t).group(1)
+            hits.append(rh(r, "fail", "AWS managed policy %s attached" % name, severity="critical" if name == "AdministratorAccess" else "high"))
     if not hits and pol:
         hits.append(Hit("pass", message="%d policies checked; no wildcard grants found" % len(pol)))
     elif not pol:
@@ -701,6 +872,7 @@ def _strip_deny(t):
     return t
 
 
+@_sighted
 def det_iam_user_keys(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -710,6 +882,7 @@ def det_iam_user_keys(ctx):
     return [Hit("pass", message="No IAM user access keys in IaC")]
 
 
+@_sighted
 def det_encryption_at_rest(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -739,11 +912,18 @@ def det_encryption_at_rest(ctx):
             ok = truthy(prop(r, "EncryptionAtRestOptions", "Enabled")) or "EncryptionAtRestOptions" in r["text"] and r["props"] is None
         if not ok:
             hits.append(rh(r, "fail", "OpenSearch domain without encryption at rest"))
+    for r in ctx.tf_module_res:
+        if tf_attr(r["text"], "storage_encrypted") == "false":
+            hits.append(rh(r, "fail", "Encryption at rest switched off in module arguments (storage_encrypted)"))
+    for r in ctx.resources:  # stores this detector has no rule for must not hide behind the ones it has
+        if re.search(r"(?i)(redshift|docdb|neptune|dax)(_|::)(db)?cluster$|aws_instance$|ec2::instance$|launch_?template$", r["type"]):
+            hits.append(rh(r, "needs_review", "Encryption at rest not checked: no rule for %s" % r["type"], confidence="low"))
     if not hits:
         hits.append(Hit("pass" if seen else "na", message="%d data stores checked" % seen))
     return hits
 
 
+@_sighted
 def det_tls_in_transit(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -763,7 +943,7 @@ def det_tls_in_transit(ctx):
         seen += 1
         if re.search(r"""(viewer_protocol_policy\s*=\s*"allow-all")|(ViewerProtocolPolicy["']?\s*[:=]\s*["']?allow-all)""", r["text"]):
             hits.append(rh(r, "fail", "CloudFront allows plain HTTP (viewer_protocol_policy allow-all)"))
-        if re.search(r"""minimum_protocol_version\s*=\s*"(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)"|MinimumProtocolVersion["']?\s*[:=]\s*["']?(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)["']?\s""", r["text"]):
+        if re.search(r"""minimum_protocol_version\s*=\s*"(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)"|MinimumProtocolVersion["']?\s*[:=]\s*["']?(TLSv1|TLSv1_2016|TLSv1\.1_2016|SSLv3)["']?(\s|[,}]|$)""", r["text"]):
             hits.append(rh(r, "fail", "CloudFront minimum protocol below TLS 1.2"))
     for r in ctx.res("AWS::ElastiCache::ReplicationGroup"):
         seen += 1
@@ -789,9 +969,10 @@ def det_weak_crypto(ctx):
     if not ctx.code:
         return [Hit("na", message="No code")]
     hits = []
-    strong = (r"AES\.MODE_ECB|/ECB/|\"ECB\"|DES/|DESede|TripleDES|\bRC4\b|ARC4|Cipher\.getInstance\(\"DES|"
-              r"createCipheriv?\(\s*['\"](des|rc4|aes-\d+-ecb)")
-    for f, ln, line, _ in grep(ctx, ctx.code, strong):
+    # cipher names are case-sensitive and anchored: "DES/" matched any path containing nodes/ or guides/
+    strong = (r"AES\.MODE_ECB|/ECB/|\"ECB\"|[\"']DES/|\bDES\b|DESede|TripleDES|\bRC4\b|ARC4|"
+              r"createCipheriv?\(\s*['\"](?i:des|rc4|aes-\d+-ecb)")
+    for f, ln, line, _ in grep(ctx, ctx.code, strong, flags=0):
         hits.append(Hit("fail", f, ln, line, "Broken cipher or ECB mode", "high", "high"))
     weak_hash = (r"hashlib\.(md5|sha1)\(|MessageDigest\.getInstance\(\s*\"(MD5|SHA-?1)\"|createHash\(\s*['\"](md5|sha1)['\"]|"
                  r"\bmd5\(|crypto/md5|crypto/sha1|MD5\.Create\(|SHA1\.Create\(|Digest::MD5|Digest::SHA1")
@@ -803,6 +984,7 @@ def det_weak_crypto(ctx):
     return hits or [Hit("pass", message="No weak algorithms found")]
 
 
+@_sighted
 def det_kms_rotation(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -825,30 +1007,34 @@ def det_sql_concat(ctx):
          r"(execute|query|raw)\s*\(\s*[\"'][^\"']*(select|insert|update|delete)[^\"']*[\"']\s*(%|\+|\.format\()|"
          r"(query|execute|raw)\s*\(\s*`[^`]*(select|insert|update|delete)[^`]*\$\{|"
          r"executeQuery\s*\(\s*\"[^\"]*\"\s*\+|createQuery\s*\(\s*\"[^\"]*\"\s*\+|"
-         r"new\s+SqlCommand\s*\(\s*\$\"|new\s+SqlCommand\s*\(\s*\"[^\"]*\"\s*\+")
+         r"new\s+SqlCommand\s*\(\s*\$\"|new\s+SqlCommand\s*\(\s*\"[^\"]*\"\s*\+|"
+         # SQL built in a variable first, then executed
+         r"=\s*[\"'][^\"'\n]*(select\b[^\"'\n]*\bfrom\b|insert\s+into|update\b[^\"'\n]*\bset\b|delete\s+from)[^\"'\n]*[\"']\s*(%|\+|\.format\()")
     return [Hit("fail", f, ln, line, "SQL built from strings: use bound parameters", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)] \
-        or [Hit("pass", message="No string-built SQL found")]
+        or _clean(ctx, (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".cs"), "No string-built SQL found")
 
 
 def det_shell_injection(ctx):
     if not ctx.code:
         return [Hit("na")]
-    p = (r"os\.system\s*\(|os\.popen\s*\(|subprocess\.\w+\([^)]*shell\s*=\s*True|"
+    p = (r"os\.system\s*\(|os\.popen\s*\(|subprocess\.\w+\((?:[^()]|\([^()]*\))*shell\s*=\s*True|"
+         r"(?:child_process\.|(?<![.\w]))exec(Sync)?\s*\(\s*[\"'][^\"'\n]*[\"']\s*\+|"
          r"child_process\.exec(Sync)?\s*\(\s*`[^`]*\$\{|\bexec(Sync)?\s*\(\s*`[^`]*\$\{|Runtime\.getRuntime\(\)\.exec\s*\(\s*[^\"]|(?<![.\w])eval\s*\(\s*(?![\"'`)])")
     return [Hit("fail", f, ln, line, "Shell or eval with dynamic input", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)
             if not re.search(r"\b(def|function|func|fn)\s+eval\s*\(|\beval\s*\(\s*self\b", line)] \
-        or [Hit("pass", message="No shell or eval injection patterns found")]
+        or _clean(ctx, (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt"), "No shell or eval injection patterns found")
 
 
 def det_unsafe_deserialisation(ctx):
     if not ctx.code:
         return [Hit("na")]
-    p = (r"pickle\.loads?\(|cPickle\.loads?\(|marshal\.loads?\(|yaml\.load\((?![^)]*SafeLoader)|yaml\.unsafe_load|"
+    p = (r"pickle\.loads?\(|cPickle\.loads?\(|marshal\.loads?\(|yaml\.load\(|yaml\.unsafe_load|"
          r"jsonpickle\.decode|BinaryFormatter|ObjectInputStream\s*\(|\bunserialize\s*\(|XMLDecoder|"
          r"TypeNameHandling\.(All|Auto|Objects)")
     js = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
-    return [Hit("fail", f, ln, line, "Unsafe deserialisation API", "medium") for f, ln, line, _ in grep(ctx, ctx.code, p)
-            if not (f.endswith(js) and re.search(r"yaml\.load\(", line) and not re.search(r"unsafe|DEFAULT_FULL|JSON_SCHEMA", line))] \
+    return [Hit("fail", f, ln, line, "Unsafe deserialisation API", "medium") for f, ln, line, m in grep(ctx, ctx.code, p)
+            if not (m.group(0).lower() == "yaml.load(" and re.search(r"Safe|BaseLoader", _call_args(ctx.text(f), m.end())))
+            and not (f.endswith(js) and re.search(r"yaml\.load\(", line) and not re.search(r"unsafe|DEFAULT_FULL|JSON_SCHEMA", line))] \
         or [Hit("pass", message="No unsafe deserialisation found")]
 
 
@@ -916,6 +1102,7 @@ def _public_entry_points(ctx):
     return out
 
 
+@_sighted
 def det_waf_missing(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -932,6 +1119,7 @@ def det_waf_missing(ctx):
     return hits or [Hit("pass", message="%d public entry points have WAF" % len(eps))]
 
 
+@_sighted
 def det_sg_open_ingress(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -941,7 +1129,7 @@ def det_sg_open_ingress(ctx):
             lo, hi = int(lo), int(hi)
         except (TypeError, ValueError):
             return False
-        return lo in (80, 443) and hi in (80, 443)
+        return lo == hi and lo in (80, 443)  # 80-443 is a range, not "80 or 443"
     def sev(lo, hi, proto):
         try:
             rng = range(int(lo), int(hi) + 1)
@@ -950,21 +1138,34 @@ def det_sg_open_ingress(ctx):
         if str(proto).strip('"') in ("-1", "all") or any(p in rng for p in (22, 3389, 3306, 5432, 1433, 6379, 27017, 9200)):
             return "critical"
         return "high"
-    for r in ctx.res("AWS::EC2::SecurityGroup", "AWS::EC2::SecurityGroupIngress"):
-        seen += 1
+    world = r'"0\.0\.0\.0/0"|"::/0"'
+    for r in ctx.res("AWS::EC2::SecurityGroup", "AWS::EC2::SecurityGroupIngress") + ctx.tf_module_res:
+        seen += r["type"] != "module"
         if r["kind"] == "tf":
-            blocks = tf_blocks(r["text"], "ingress") if r["type"] == "AWS::EC2::SecurityGroup" else [r["text"]]
+            blocks = [r["text"]] if r["type"] == "AWS::EC2::SecurityGroupIngress" else tf_rule_blocks(r["text"], "ingress")
             if r["tftype"] == "aws_security_group_rule" and tf_attr(r["text"], "type") != "ingress":
                 continue
+            rest = r["text"]
+            for b in blocks + tf_rule_blocks(r["text"], "egress"):
+                rest = rest.replace(b, "")
             for b in blocks:
-                if re.search(r'"0\.0\.0\.0/0"|"::/0"', b):
+                if re.search(world, b):
                     lo, hi, pr = tf_attr(b, "from_port"), tf_attr(b, "to_port"), tf_attr(b, "ip_protocol") or tf_attr(b, "protocol")
                     if not ports_ok(lo, hi):
                         hits.append(rh(r, "fail", "Ingress from 0.0.0.0/0 on ports %s-%s" % (lo, hi), severity=sev(lo, hi, pr)))
+            if r["type"] == "AWS::EC2::SecurityGroup" and re.search(world, rest):
+                hits.append(rh(r, "needs_review", "0.0.0.0/0 in a rule this parser could not read: confirm ports", confidence="medium"))
         else:
             rules = prop(r, "SecurityGroupIngress") if r["type"] == "AWS::EC2::SecurityGroup" else [r["props"]]
-            if r["props"] is None:
-                if re.search(r"CidrIp(v6)?:\s*['\"]?(0\.0\.0\.0/0|::/0)", r["text"]):
+            if r["props"] is None:  # YAML read without PyYAML: one list item per rule
+                blk = _yaml_block(r["text"], "SecurityGroupIngress") if r["type"] == "AWS::EC2::SecurityGroup" else r["text"]
+                for item in re.split(r"(?m)^\s*-\s", blk or ""):
+                    if re.search(r"CidrIp(v6)?:\s*['\"]?(0\.0\.0\.0/0|::/0)", item):
+                        lo, hi = (cfn_text_attr({"text": item}, k) for k in ("FromPort", "ToPort"))
+                        if not ports_ok(lo, hi):
+                            hits.append(rh(r, "fail", "Ingress from 0.0.0.0/0 on ports %s-%s" % (lo, hi),
+                                           severity=sev(lo, hi, cfn_text_attr({"text": item}, "IpProtocol"))))
+                if blk is None and re.search(r"CidrIp(v6)?[\"']?\s*:\s*['\"]?(0\.0\.0\.0/0|::/0)", r["text"]):
                     hits.append(rh(r, "needs_review", "Ingress from 0.0.0.0/0: confirm ports", confidence="medium"))
                 continue
             for rule in rules or []:
@@ -976,6 +1177,7 @@ def det_sg_open_ingress(ctx):
     return hits or [Hit("pass" if seen else "na", message="%d security groups checked" % seen)]
 
 
+@_sighted
 def det_public_storage(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1001,11 +1203,12 @@ def det_public_storage(ctx):
             hits.append(rh(r, "needs_review", "No public access block for this bucket in IaC (AWS blocks by default for new buckets; confirm account-level setting)",
                            confidence="low", severity="medium"))
     for r in ctx.res("AWS::S3::BucketPolicy"):
-        if re.search(r"""["']?Principal["']?\s*[:=]\s*["']\*["']|"AWS"\s*[:=]\s*"\*"|identifiers\s*=\s*\[\s*"\*"\s*\]""", r["text"]) and not re.search(r"Condition|condition\s*\{", r["text"]):
+        if re.search(r"""["']?Principal["']?\s*[:=]\s*["']\*["']|["']?\bAWS["']?\s*[:=]\s*["']\*["']|identifiers\s*=\s*\[\s*"\*"\s*\]""", r["text"]) and not re.search(r"Condition|condition\s*\{", r["text"]):
             hits.append(rh(r, "fail", "Bucket policy grants Principal \"*\" without conditions", severity="critical"))
     return hits or [Hit("pass" if buckets else "na", message="%d buckets checked" % len(buckets))]
 
 
+@_sighted
 def det_public_db(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1015,6 +1218,12 @@ def det_public_db(ctx):
         v = attr(r, "publicly_accessible", ("PubliclyAccessible",))
         if truthy(v) or unresolved(v):
             hits.append(rh(r, "fail", "Database publicly accessible", severity="critical", value=v))
+    for r in ctx.tf_module_res:
+        if truthy(tf_attr(r["text"], "publicly_accessible")):
+            hits.append(rh(r, "fail", "Database publicly accessible (module argument)", severity="critical"))
+    for r in ctx.resources:
+        if r not in dbs and truthy(attr(r, "publicly_accessible", ("PubliclyAccessible",))):
+            hits.append(rh(r, "needs_review", "publicly_accessible on %s, which this check has no rule for" % r["type"], confidence="medium"))
     return hits or [Hit("pass" if dbs else "na", message="%d DB instances checked" % len(dbs))]
 
 
@@ -1024,9 +1233,14 @@ def det_dockerfile_root(ctx):
     hits = []
     for f in ctx.dockerfiles:
         t = ctx.text(f)
-        users = re.findall(r"^\s*USER\s+(\S+)", t, re.M | re.I)
-        froms = re.findall(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", t, re.M | re.I)
-        if not users and froms and re.search(r"(public\.ecr\.aws/lambda/|amazon/aws-lambda-|distroless/.*:nonroot|cgr\.dev/)", froms[-1]):
+        users, base, stages = [], "", {}  # only the final stage runs; it inherits USER from an earlier stage it builds on
+        for stage in re.split(r"(?im)^\s*FROM\s+", t)[1:]:
+            head = [w for w in stage.split("\n", 1)[0].split() if not w.startswith("--")]
+            users, base = stages.get(head[0].lower(), ([], head[0])) if head else ([], "")
+            users = re.findall(r"^\s*USER\s+(\S+)", stage, re.M | re.I) or users
+            if len(head) > 2:
+                stages[head[2].lower()] = (users, base)
+        if not users and re.search(r"(public\.ecr\.aws/lambda/|amazon/aws-lambda-|distroless/.*:nonroot|cgr\.dev/)", base):
             continue  # final stage is a Lambda or nonroot base image: it does not run as root
         if not users:
             hits.append(Hit("fail", f, 1, None, "No USER instruction: container runs as root", "high", "medium"))
@@ -1041,10 +1255,12 @@ def det_image_unpinned(ctx):
     hits = []
     for f in ctx.dockerfiles:
         t = ctx.text(f)
-        for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", t, re.M | re.I):
+        aliases = set()
+        for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:[ \t]+AS[ \t]+(\S+))?", t, re.M | re.I):
             img = m.group(1)
-            if img.lower() == "scratch" or "$" in img:
-                continue
+            aliases.add((m.group(2) or "").lower())
+            if img.lower() == "scratch" or "$" in img or (img.lower() in aliases and not m.group(2) == img):
+                continue  # scratch, a build argument, or an earlier stage of this file
             if "@sha256:" not in img and (":" not in img.split("/")[-1] or img.endswith(":latest")):
                 hits.append(Hit("fail", f, line_of(t, m.start()), "FROM " + img, "Base image not pinned (latest or no tag)", "high", "low"))
     return hits or [Hit("pass", message="Base images pinned")]
@@ -1095,11 +1311,16 @@ HOST_HEADER_FILES = ("_headers", "netlify.toml", "vercel.json", "staticwebapp.co
 
 def _presence(ctx, pattern, label_ok, label_missing, sev="medium", na_when=None, missing_status="fail"):
     files, _ = _pipeline_text(ctx)
+    weak = None
     for f in files:
-        t = ctx.text(f)
-        m = re.search(pattern, t, re.I)
-        if m:
+        t = re.sub(r"(?m)(^|\s)#.*$", "", ctx.scan_text(f))  # a commented-out step is not a control
+        m = re.search(r"\b(?:%s)\b" % pattern, t, re.I)
+        if m and os.path.basename(f) == "package.json":  # installed is not the same as run
+            weak = weak or [Hit("partial", f, line_of(t, m.start()), m.group(0)[:80], label_ok + " as a dependency only: confirm it runs in CI")]
+        elif m:
             return [Hit("pass", f, line_of(t, m.start()), m.group(0)[:80], label_ok)]
+    if weak:
+        return weak
     if na_when is not None and na_when:
         return [Hit("na", message="Not applicable")]
     return [Hit(missing_status, None, None, None, label_missing, "medium", sev)]
@@ -1110,7 +1331,7 @@ def det_dep_scanning(ctx):
         f = [f for f in ctx.files if os.path.basename(f) in ("dependabot.yml", "dependabot.yaml")][0]
         return [Hit("pass", f, 1, None, "Dependabot configured")]
     return _presence(ctx, r"renovate|trivy|grype|osv-scanner|snyk|npm audit|pip-audit|safety check|dependency-check|"
-                          r"govulncheck|bundler-audit|cargo audit|dependency-review-action|inspector",
+                          r"govulncheck|bundler-audit|cargo audit|dependency-review-action|inspector2|amazon[- ]inspector",
                      "Dependency scanning found", "No dependency or image vulnerability scanning found", "high")
 
 
@@ -1128,7 +1349,7 @@ def det_unpinned_actions(ctx):
         for m in re.finditer(r"^\s*-?\s*uses:\s*([\w.-]+/[\w./-]+)@([\w.-]+)", t, re.M):
             owner = m.group(1).split("/")[0]
             line = t.splitlines()[line_of(t, m.start()) - 1]
-            if owner in ("actions", "github") or re.fullmatch(r"[0-9a-f]{40}", m.group(2)) or re.search(r"nfr-magic:\s*ignore", line):
+            if owner in ("actions", "github") or re.fullmatch(r"[0-9a-f]{40}", m.group(2)):
                 continue
             hits.append(Hit("fail", f, line_of(t, m.start()), m.group(0).strip(),
                             "Third-party action pinned to a tag, not a commit SHA", "high", "medium"))
@@ -1140,6 +1361,7 @@ def det_unpinned_actions(ctx):
     return hits or [Hit("pass", message="Workflows pinned and scoped")]
 
 
+@_sighted
 def det_audit_trail(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1167,6 +1389,7 @@ def det_pii_in_logs(ctx):
         or [Hit("pass", message="No sensitive fields in log calls found")]
 
 
+@_sighted
 def det_alarms(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1186,6 +1409,7 @@ def det_telemetry(ctx):
     return [Hit("needs_review", message="No tracing or telemetry instrumentation found", confidence="low")]
 
 
+@_sighted
 def det_log_retention(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1195,6 +1419,7 @@ def det_log_retention(ctx):
     return hits or [Hit("pass" if lg else "na", message="%d log groups checked" % len(lg))]
 
 
+@_sighted
 def det_single_az(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1219,6 +1444,7 @@ def det_single_az(ctx):
     return hits or [Hit("pass" if seen else "na", message="%d stateful/critical resources checked" % seen)]
 
 
+@_sighted
 def det_backups(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1247,6 +1473,7 @@ def det_backups(ctx):
     return hits or [Hit("pass" if seen else "na", message="%d data stores checked" % seen)]
 
 
+@_sighted
 def det_deletion_protection(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1261,7 +1488,7 @@ def det_deletion_protection(ctx):
             if not truthy(v):
                 hits.append(rh(r, "fail", "%s not enabled" % name, value=v))
         else:
-            dp = prop(r, "DeletionProtectionEnabled" if r["type"] == "AWS::DynamoDB::Table" else "DeletionProtection")
+            dp = attr(r, None, ("DeletionProtectionEnabled" if r["type"] == "AWS::DynamoDB::Table" else "DeletionProtection",))
             pol = r.get("deletion_policy")
             if not truthy(dp) and pol not in ("Retain", "Snapshot", "RetainExceptOnCreate"):
                 hits.append(rh(r, "fail", "No deletion protection or Retain/Snapshot DeletionPolicy"))
@@ -1272,18 +1499,16 @@ def det_http_no_timeout(ctx):
     if not ctx.code:
         return [Hit("na")]
     hits = []
-    for f, ln, line, _ in grep(ctx, [f for f in ctx.code if f.endswith(".py")],
+    for f, ln, line, m in grep(ctx, [f for f in ctx.code if f.endswith(".py")],
                                r"\b(requests|httpx)\.(get|post|put|patch|delete|head|request)\s*\("):
-        t = ctx.text(f)
-        seg = "\n".join(t.splitlines()[ln - 1:ln + 4])
-        call = seg[:seg.find(")") + 1] if ")" in seg else seg
-        if "timeout" not in call:
+        if "timeout" not in _call_args(ctx.text(f), m.end()):
             hits.append(Hit("fail", f, ln, line, "HTTP call without a timeout", "high", "medium"))
     for f, ln, line, _ in grep(ctx, [f for f in ctx.code if f.endswith(".go")], r"http\.(Get|Post|Head)\(|&http\.Client\{\}"):
         hits.append(Hit("fail", f, ln, line, "Go default HTTP client has no timeout", "high", "medium"))
-    return hits or [Hit("pass", message="No HTTP calls without timeouts found")]
+    return hits or _clean(ctx, (".py", ".go"), "No HTTP calls without timeouts found")
 
 
+@_sighted
 def det_autoscaling(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1297,7 +1522,7 @@ def det_autoscaling(ctx):
 
 
 def det_load_tests(ctx):
-    m = [f for f in ctx.files if re.search(r"(^|/)(k6|locust|gatling|jmeter|artillery|loadtest|load-test|perf)(/|[._-])", f, re.I)
+    m = [f for f in ctx.files if re.search(r"(^|/)(k6|locust|gatling|jmeter|artillery|loadtest|load-test|perf(?=/)|perf[-_]?tests?)(/|[._-])", f, re.I)
          or f.endswith((".jmx",))]
     if m:
         return [Hit("pass", m[0], None, None, "Load test assets found")]
@@ -1349,7 +1574,7 @@ def det_security_policy(ctx):
 
 
 def det_tests_present(ctx):
-    t = [f for f in ctx.code if is_test_path(f)]
+    t = [f for f in ctx.code if is_test_path(f) and not re.search(r"(^|/)(fixtures|testdata|mocks)/", f)]  # test data is not a test
     if not ctx.code:
         return [Hit("na")]
     if t:
@@ -1358,21 +1583,22 @@ def det_tests_present(ctx):
 
 
 def det_sast(ctx):
-    return _presence(ctx, r"codeql|semgrep|sonar|bandit|checkov|tfsec|trivy\s+(config|fs)|gitleaks|trufflehog|"
+    return _presence(ctx, r"codeql|semgrep|sonar(qube|cloud|source|-scanner)?|bandit|checkov|tfsec|trivy\s+(config|fs)|gitleaks|trufflehog|"
                           r"snyk\s+code|brakeman|gosec|spotbugs|eslint-plugin-security|detect-secrets|kics|cfn-nag|cfn-lint",
                      "Static analysis or secret scanning found", "No SAST or secret scanning in CI", "high")
 
 
 def det_adr_present(ctx):
-    m = [f for f in ctx.docs if re.search(r"(^|/)(adr|adrs|decisions|architecture)(/|[-_.])|design|hld|lld|solution", f, re.I)]
+    m = [f for f in ctx.docs if re.search(r"(^|/)(adr|adrs|decisions|architecture)(/|[-_.])|(?<![a-z])(design(?![-_ ]?(system|tokens?))|hld|lld|solution)", f, re.I)]
     if m:
         return [Hit("pass", m[0], None, None, "%d design/decision documents found" % len(m))]
     return [Hit("fail" if ctx.code else "na", None, None, None, "No ADRs or design documents found", "medium", "low")]
 
 
+# as of December 2026 (Python 3.10 ended October 2026, Node.js 20 April 2026): hard-coded, review at each release
 EOL = [
-    (r"python(2\.7|3\.[0-9])\b(?!\d)", "Python <= 3.9 (EOL)"),
-    (r"nodejs(4\.3|6\.10|8\.10|10|12|14|16|18)\.x", "Node.js <= 18 Lambda runtime (EOL)"),
+    (r"python(2\.7|3\.([0-9]|10))\b(?!\d)", "Python <= 3.10 (EOL)"),
+    (r"nodejs(4\.3|6\.10|8\.10|10|12|14|16|18|20)\.x", "Node.js <= 20 Lambda runtime (EOL)"),
     (r"ruby2\.\d|dotnetcore\d|dotnet6\b|go1\.x|java8\b(?!\.al2)", "Deprecated Lambda runtime"),
 ]
 
@@ -1383,11 +1609,15 @@ def det_eol_runtime(ctx):
     for rx, label in EOL:
         for f, ln, line, _ in grep(ctx, files, rx):
             hits.append(Hit("fail", f, ln, line, label))
+    for f in files:  # bare version files: "14", "v14.21.3", "3.7.9"
+        v = re.match(r"v?(\d+)(?:\.(\d+))?", ctx.text(f).strip()) if os.path.basename(f) in (".nvmrc", ".python-version") else None
+        if v and ((int(v.group(1)), int(v.group(2) or 0)) <= (3, 10) if f.endswith(".python-version") else int(v.group(1)) <= 21):
+            hits.append(Hit("fail", f, 1, v.group(0), "End-of-life runtime version"))
     for f in ctx.dockerfiles:
         t = ctx.text(f)
         for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", t, re.M | re.I):
             img = m.group(1).lower()
-            if re.match(r"(.*/)?python:(2|3\.[0-9])(\b|-|$)(?!\d)", img) or re.match(r"(.*/)?node:(1[0-8]|[0-9])(\b|-|$|\.)", img) \
+            if re.match(r"(.*/)?python:(2|3\.([0-9]|10))(\b|-|$)(?!\d)", img) or re.match(r"(.*/)?node:(1[0-9]|2[01]|[0-9])(\b|-|$|\.)", img) \
                     or re.match(r"(.*/)?(openjdk|java):(7|8)(\b|-|$)", img) or re.match(r"(.*/)?(ubuntu:(18\.04|16\.04)|debian:(stretch|buster)|centos:)", img):
                 hits.append(Hit("fail", f, line_of(t, m.start()), "FROM " + m.group(1), "End-of-life base image"))
     if not files and not ctx.dockerfiles:
@@ -1395,6 +1625,7 @@ def det_eol_runtime(ctx):
     return hits or [Hit("pass", message="No end-of-life runtimes found")]
 
 
+@_sighted
 def det_tags(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1409,6 +1640,7 @@ def det_tags(ctx):
     return [Hit("pass", message="Resources tagged")]
 
 
+@_sighted
 def det_budgets(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1418,6 +1650,7 @@ def det_budgets(ctx):
     return [Hit("needs_review", message="No budgets or cost anomaly monitors in IaC", confidence="low", severity="low")]
 
 
+@_sighted
 def det_secret_rotation(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1430,6 +1663,7 @@ def det_secret_rotation(ctx):
     return hits or [Hit("pass", message="Secrets have rotation schedules")]
 
 
+@_sighted
 def det_lifecycle(ctx):
     if not ctx.has_iac():
         return [Hit("na", message="No IaC found")]
@@ -1476,15 +1710,16 @@ def det_pan_pattern(ctx):
     for f in ctx.text_files:
         if os.path.basename(f) in LOCKFILES or f.endswith((".svg", ".min.js")):
             continue
-        t = ctx.text(f)
+        t = ctx.scan_text(f)
         for m in rx.finditer(t):
             digits = re.sub(r"\D", "", m.group(0))
             if not (13 <= len(digits) <= 19) or not digits[0] in "3456" or not _luhn(digits):
                 continue
             offs, lines = ctx.lines(f)
             pln = bisect.bisect_left(offs, m.start()) + 1
-            ctxline = lines[pln - 1] if pln <= len(lines) else ""
-            if not re.search(r"card|pan|visa|master|amex|payment|cc_?num", ctxline + f, re.I):
+            # a card word as a whole identifier part on this line or its neighbours: "company" and "expand" are not "pan"
+            words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", " ".join(lines[max(0, pln - 2):pln + 1]))}
+            if not words & {"card", "cards", "creditcard", "cardnumber", "pan", "visa", "mastercard", "amex", "payment", "payments", "ccnum"}:
                 continue
             in_test = is_test_path(f)
             hits.append(Hit("needs_review" if in_test else "fail", f, pln, digits[:6] + "******" + digits[-4:],
