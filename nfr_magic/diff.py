@@ -47,8 +47,8 @@ def baseline_from_ref(root, ref, scan_argv):
 def compare(base_doc, cur_doc):
     base, cur = open_findings(base_doc), open_findings(cur_doc)
     key = lambda f: (SEV.index(f["severity"]) if f["severity"] in SEV else 9, f["check"], f.get("file") or "", f.get("line") or 0)
-    extra = lambda a, b: sorted((f for i in a for f in a[i][len(b.get(i, [])):]), key=key)
-    return {"new": extra(cur, base), "fixed": extra(base, cur),
+    only_in = lambda a, b: sorted((f for i in a for f in a[i][len(b.get(i, [])):]), key=key)
+    return {"new": only_in(cur, base), "fixed": only_in(base, cur),
             "unchanged": sum(min(len(v), len(base.get(i, []))) for i, v in cur.items())}
 
 
