@@ -354,7 +354,7 @@ function select(id, quiet){
   if(!id){ $('drawer').classList.remove('open'); return; }
   const n = A.nodes.find(x=>x.id===id), s = nodeState(n);
   $('dtitle').textContent = n.label;
-  $('dmeta').innerHTML = [esc(n.type||''), esc((A.lanes.find(l=>l.id===n.tier)||{}).label||''), n.file? `<span class="loc">${esc(n.file)}${n.line?':'+n.line:''}</span>`:'', n.parts&&n.parts.length? 'includes '+n.parts.map(esc).join(', '):'', n.source==='authored'||n.source==='derived+authored'?'from design':''].filter(Boolean).join(' · ')
+  $('dmeta').innerHTML = [esc(n.type||''), esc((A.lanes.find(l=>l.id===n.tier)||{}).label||''), n.file? `<span class="loc">${esc(n.file)}${n.line?':'+esc(n.line):''}</span>`:'', n.parts&&n.parts.length? 'includes '+n.parts.map(esc).join(', '):'', n.source==='authored'||n.source==='derived+authored'?'from design':''].filter(Boolean).join(' · ')
     + (n.description? `<div style="margin-top:6px">${esc(n.description)}</div>`:'')
     + `<div class="meta2" style="margin-top:6px">${s.ring.det} deterministic · ${s.ring.agent} agent-judged · ${s.ring.abst} abstained · ${s.ring.open} not assessed</div>`;
   const byCheck = {};
@@ -371,11 +371,11 @@ function select(id, quiet){
       if(it.kind==='check'){
         const r = it.r, v = r.review, sev = r.effective_severity||r.severity;
         const head = r.status==='fail' ? `<span class="sev" style="color:${colorFor(sev)}">${sevIcon(sev,12)}${esc(sev)}</span>` : `<span class="tag">${esc(LAB[r.status]||r.status)}</span>`;
-        return `<div class="fl"><div class="top">${head}<span class="meta2">repo-wide check</span>${v?confBars(v.confidence):''}</div>${v?`<div>${v.file?`<span class="loc">${esc(v.file)}${v.line?':'+v.line:''}</span> `:''}${esc(v.rationale||v.evidence||'')}</div>${v.quote?`<div class="ev">“${esc(v.quote)}”</div>`:''}`:''}</div>`;
+        return `<div class="fl"><div class="top">${head}<span class="meta2">repo-wide check</span>${v?confBars(v.confidence):''}</div>${v?`<div>${v.file?`<span class="loc">${esc(v.file)}${v.line?':'+esc(v.line):''}</span> `:''}${esc(v.rationale||v.evidence||'')}</div>${v.quote?`<div class="ev">“${esc(v.quote)}”</div>`:''}`:''}</div>`;
       }
       const f = it.f;
       const head = f.status==='fail' ? `<span class="sev" style="color:${colorFor(f.severity)}">${sevIcon(f.severity,12)}${esc(f.severity)}</span>` : `<span class="tag">${esc(LAB[f.status]||f.status)}</span>`;
-      return `<div class="fl"><div class="top">${head}${f.file?`<span class="loc">${esc(f.file)}${f.line?':'+f.line:''}</span>`:''}${confBars(f.confidence)}</div><div>${esc(f.message||'')}</div><div class="meta2">${esc(f.id||'')} · ${esc(f.source||'detector')}</div></div>`;
+      return `<div class="fl"><div class="top">${head}${f.file?`<span class="loc">${esc(f.file)}${f.line?':'+esc(f.line):''}</span>`:''}${confBars(f.confidence)}</div><div>${esc(f.message||'')}</div><div class="meta2">${esc(f.id||'')} · ${esc(f.source||'detector')}</div></div>`;
     }).join('');
     return `<div class="grp"><div class="gh"><span class="cid">${esc(cid)}</span><span class="gt">${esc(title)}</span></div>${rows}${c?`<div class="fx"><b>Fix:</b> ${esc(c.fix)}</div>`:''}${provBlock(cid)}</div>`;
   }).join('') : `<div class="grp"><div class="fx">No open findings ${lens==='all'?'':'in this lens'} for this component.</div></div>`;
@@ -408,7 +408,7 @@ function storyShow(i){
   $('story').style.borderLeftColor = sc;
   $('story').innerHTML = `<div class="sk">${sevIcon(s.worst,12)} Risk ${storyIdx+1} of ${steps.length} · ${esc(s.worst)} · ${s.open} open finding${s.open>1?'s':''}</div>
     <div class="st">${esc(n.label)}: ${esc(c? c.title : 'scanner finding')}</div>
-    <div class="sb">${esc(top? top.f.message : '')}${top&&top.f.file?` <span class="loc">${esc(top.f.file)}${top.f.line?':'+top.f.line:''}</span>`:''}</div>
+    <div class="sb">${esc(top? top.f.message : '')}${top&&top.f.file?` <span class="loc">${esc(top.f.file)}${top.f.line?':'+esc(top.f.line):''}</span>`:''}</div>
     ${c?`<div class="sf"><b>Fix:</b> ${esc(c.fix)}</div>`:''}
     <div class="cc">${ctrls.slice(0,8).map(k=>`<span>${esc(k)}</span>`).join('')}${ctrls.length>8?`<span>+${ctrls.length-8} more</span>`:''}</div>
     <div class="sc"><button class="tb" id="sprev">←</button><button class="tb" id="splay">${storyTimer?'❚❚ Pause':'▶ Auto'}</button><div class="dots">${steps.map((_,j)=>`<i class="${j===storyIdx?'on':''}"></i>`).join('')}</div><button class="tb" id="sdetail">Details</button><button class="tb" id="snext">→</button><button class="tb" id="sclose" aria-label="Close">✕</button></div>`;

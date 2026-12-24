@@ -1,0 +1,7 @@
+{
+  "name": "shop-ui",
+  "devDependencies": {
+    "react-dev-inspector": "2.0.1",
+    "eslint-plugin-sonarjs": "1.0.3"
+  }
+}

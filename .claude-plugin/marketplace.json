@@ -7,7 +7,7 @@
       "name": "nfr-magic",
       "source": "./claude-plugin",
       "description": "NFR and compliance review with cited evidence, an independent verifier agent and a pre-push gate.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     }
   ]
 }

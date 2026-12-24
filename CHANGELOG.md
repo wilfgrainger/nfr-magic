@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.0 (2026-12-24)
+
+Release 1 of the oversight-layer plan: no new features, a gate that cannot be switched off from inside the change it is gating. Every fix has a regression test (`tests/test_gate_r1.py`, `test_detectors_r1.py`, `test_outputs_r1.py`).
+
+**Changes that can alter an existing pipeline's result**
+
+- A suppression needs a target (`check`, `finding` or `path`), `reason`, `by` and `expires` as a real date. Anything less is not applied.
+- An inline `nfr-magic: ignore` needs a reason and counts only on the cited line or the comment line directly above it. Inline and config suppressions are counted in the gate output and the PR comment.
+- With `--base`, `.nfr-magic.json` is read from the base branch. `ci` ignores a verdict file found in the output folder; pass `--reviews FILE`.
+- Tool and input errors exit 2; a failed gate still exits 1. A missing or unreadable `--import` file is an error, not a warning.
+- Detectors answer "needs review" where they cannot see (Terraform modules, unread CloudFormation resources, Helm templates, languages with no rule), so scores on existing repos will move.
+
+**Gate**
+
+- Dismissing a finding as a false positive needs file, line and quote, and only for that check's own findings.
+- A stale fail verdict keeps blocking until re-reviewed.
+- Pull-request mode: a repeat of an existing violation counts as new; `--strict` and unmapped scanner findings are honoured; the baseline scans the same sub-folder.
+- Imports: package vulnerabilities in one file are no longer merged into one finding; a merge keeps the higher severity; malformed files are rejected without a traceback.
+- `gate` refuses a findings.json edited after it was written, treats unknown statuses and severities as blocking, and fails when nothing was scanned.
+- Config values are type-checked. PR comment content from scanned files is inert.
+
+**Detectors**
+
+- Fixed a scan hang on Kubernetes manifests using `generateName`; long single lines are capped.
+- Terraform: trailing and block comments, `dynamic` and list-form ingress, 80-443 ranges, wildcard IAM actions anywhere in a list, managed admin policies, unquoted `AWS = "*"`, `*.tf.json`, more data-store types.
+- CloudFormation YAML without PyYAML: resources whose first key is not `Type`, list-form actions, `DeletionPolicy`.
+- False alarms removed: `nodes/` and similar paths read as DES, calls cut at the first bracket, `FROM <earlier stage>`, card numbers triggered by file names like `company`.
+- A keyword in `package.json` or a commented-out CI step no longer counts as a control. `nfr-magic: ignore-file` files are listed as skipped.
+
+**Outputs, MCP, supply chain**
+
+- Report: script injection through `architecture.json` closed, a Content-Security-Policy added, a file name can no longer blank the report or inject Markdown.
+- MCP server is confined to the folder it starts in, or `--root`.
+- Every documented install is pinned to a commit; `init` emits a release tag, not `main`. The pre-push hook fails closed.
+- Release workflow checks the tag against the version and the default branch, and runs tests first. The project now scans itself in CI.
+- Benchmark: 31 cases, with the unscored checks named in the headline.
+
 ## 0.3.0 (2026-12-18)
 
 From a three-loop review (code read, real-repo runs, product). Every fix has a regression test.

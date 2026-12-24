@@ -1,6 +1,6 @@
 # NFR Magic check catalogue
 
-Generated from data/checks.json (NFR Magic 0.2.0). Use this when the scanner cannot run: assess each check against the material, cite evidence, and map gaps to the control IDs listed.
+Generated from data/checks.json (NFR Magic 0.4.0). Use this when the scanner cannot run: assess each check against the material, cite evidence, and map gaps to the control IDs listed.
 
 ## Security
 

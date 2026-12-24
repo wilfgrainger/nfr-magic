@@ -11,7 +11,7 @@ concurrency: {group: site, cancel-in-progress: true}
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: site
+    environment: site   # the deploy role trusts this environment (infra/site.yaml); restrict it to main in the repo settings
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {persist-credentials: false}

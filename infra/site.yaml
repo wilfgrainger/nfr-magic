@@ -3,7 +3,7 @@ Description: nfr-magic project website. Private S3 bucket behind CloudFront with
 Parameters:
   GitHubRepo:
     Type: String
-    Description: owner/repo allowed to deploy (main branch only)
+    Description: owner/repo allowed to deploy, from its "site" environment (limit that environment to the main branch in GitHub)
   CreateOidcProvider:
     Type: String
     AllowedValues: ["true", "false"]
@@ -63,8 +63,8 @@ Resources:
           ContentSecurityPolicy:
             Override: true
             ContentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+  # nfr-magic: ignore static, read-only site with no forms or APIs, so a WAF web ACL is a conscious omission
   Distribution:
-    # Static, read-only site with no forms or APIs: a WAF web ACL is a conscious omission. nfr-magic: ignore
     Type: AWS::CloudFront::Distribution
     Properties:
       Tags: [{Key: project, Value: nfr-magic}]
@@ -125,7 +125,8 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                # site.yml deploys from "environment: site", and a job in an environment carries this subject, not the branch one
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepo}:environment:site"
       Policies:
         - PolicyName: deploy-site
           PolicyDocument:

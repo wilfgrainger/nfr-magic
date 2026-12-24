@@ -1,5 +1,5 @@
 """Output writers: report.md, matrix.csv/.md, coverage.csv, results.sarif, report.html."""
-import csv, html, json, os
+import base64, csv, hashlib, html, json, os, re
 from urllib.parse import quote
 
 SEV = ["critical", "high", "medium", "low", "info"]
@@ -53,10 +53,15 @@ def _maps(c, stds, std_meta, labels=True):
     return parts
 
 
+def _md(s):
+    """Text from scanned files (names, messages, evidence) must not be able to add Markdown structure or HTML comments."""
+    return re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", str(s or "")).replace("`", "'").replace("<", "&lt;")
+
+
 def _loc(f):
     if not f.get("file"):
         return "repo-wide"
-    return "`%s%s`" % (f["file"], ":%s" % f["line"] if f.get("line") else "")
+    return "`%s%s`" % (_md(f["file"]), ":%s" % _md(f["line"]) if f.get("line") else "")
 
 
 def write_md(doc, out):
@@ -64,7 +69,7 @@ def write_md(doc, out):
     m, s = doc["meta"], doc["summary"]
     stds = m["standards"]
     L = []
-    L.append("# NFR Magic review: %s" % m["repo"])
+    L.append("# NFR Magic review: %s" % _md(m["repo"]))
     L.append("")
     L.append("%s · commit %s · NFR Magic %s · inputs: %s" % (m["generated"], m.get("commit") or "n/a", m["version"], ", ".join(m["inputs"])))
     L.append("")
@@ -100,7 +105,7 @@ def write_md(doc, out):
         L.append("")
         open_f = [f for f in r["findings"] if f["status"] == "fail"]
         for f in open_f[:8]:
-            L.append("- %s %s%s" % (_loc(f), f.get("message") or "", " (`%s`)" % f["evidence"] if f.get("evidence") and f.get("file") else ""))
+            L.append("- %s %s%s" % (_loc(f), _md(f.get("message")), " (`%s`)" % _md(f["evidence"]) if f.get("evidence") and f.get("file") else ""))
         if len(open_f) > 8:
             L.append("- …and %d more (see findings.json)" % (len(open_f) - 8))
         L.append("")
@@ -118,7 +123,7 @@ def write_md(doc, out):
         ch = checks[r["id"]]
         why = next((f.get("message") for f in r["findings"] if f["status"] == "needs_review"), None) \
             or next((e.get("text") for e in r.get("evidence", [])), None) or ("Judgement check: " + ch["verify"])
-        L.append("| %s %s | %s | %s | %s |" % (r["id"], ch["title"], r["severity"], STATUS_LABEL[r["status"]], (why or "").replace("|", "\\|")))
+        L.append("| %s %s | %s | %s | %s |" % (r["id"], ch["title"], r["severity"], STATUS_LABEL[r["status"]], _md(why).replace("|", "\\|")))
     L.append("")
     L.append("## Results by category")
     L.append("")
@@ -148,7 +153,7 @@ def write_md(doc, out):
         L.append("## Imported scanner findings not mapped to a check (%d)" % len(doc["external"]))
         L.append("")
         for f in doc["external"][:50]:
-            L.append("- [%s] %s %s %s" % (f["severity"], _loc(f), f.get("message"), " ".join(f.get("top10", []))))
+            L.append("- [%s] %s %s %s" % (_md(f["severity"]), _loc(f), _md(f.get("message")), _md(" ".join(f.get("top10", [])))))
         L.append("")
     L.append("## Method and limits")
     L.append("")
@@ -179,7 +184,7 @@ def write_matrix(doc, out):
         w.writerow(head)
         w.writerows(rows)
     L = ["# Traceability matrix: NFR checks to controls", "",
-         "Generated %s for %s. One row per check; columns are the selected standards." % (doc["meta"]["generated"], doc["meta"]["repo"]), "",
+         "Generated %s for %s. One row per check; columns are the selected standards." % (doc["meta"]["generated"], _md(doc["meta"]["repo"])), "",
          "| " + " | ".join(["Check", "Status", "Severity"] + ["%s@%s" % (x, std_meta[x].get("short_version", "")) for x in stds]) + " |",
          "|" + "---|" * (3 + len(stds))]
     for row in rows:
@@ -243,9 +248,15 @@ def write_sarif(doc, out):
 
 def write_html(doc, out):
     tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "report.html"), encoding="utf-8").read()
-    data = json.dumps(doc, ensure_ascii=False).replace("</", "<\\/")
+    # no markup characters at all in the data block: "<!--" plus "<script" alone can swallow the scripts after it
+    data = json.dumps(doc, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     mapjs = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "map.js"), encoding="utf-8").read()
     page = tpl.replace("__NFRMAGIC_MAP_JS__", mapjs.replace("</script", "<\\/script"))
+    # hashes are taken before the data goes in, so only the two shipped scripts can run: no injected tag or on* handler
+    hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(x.encode("utf-8")).digest()).decode()
+                      for x in re.findall(r"<script>(.*?)</script>", page, re.S))
+    page = page.replace("__NFRMAGIC_CSP__", "default-src 'none'; script-src %s; style-src 'unsafe-inline'; img-src data:; "
+                                           "base-uri 'none'; form-action 'none'" % hashes)
     page = page.replace("__NFRMAGIC_DATA__", data).replace("__TITLE__", html.escape("NFR Magic · " + doc["meta"]["repo"]))
     open(os.path.join(out, "report.html"), "w", encoding="utf-8").write(page)
 

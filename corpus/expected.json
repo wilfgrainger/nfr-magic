@@ -1,5 +1,5 @@
 {
- "note": "Deterministic expectations per case. expect_fail: checks that must fail. expect_not_fail: checks that must not fail (traps and compliant code). Judgement checks are scored separately when agent verdicts are supplied. set: 'self' cases were written with the detectors; 'real-world' cases reproduce patterns found by running on django, juice-shop, terragoat and aws-cloudformation-templates (still maintainer-written, but derived from outside code).",
+ "note": "Deterministic expectations per case. expect_fail: checks that must fail. expect_not_fail: checks that must not fail (traps and compliant code). Judgement checks are scored separately when agent verdicts are supplied. set: 'self' cases were written with the detectors; 'real-world' cases reproduce patterns found by running on django, juice-shop, terragoat and aws-cloudformation-templates (still maintainer-written, but derived from outside code). 'regression' cases (r1-*) reproduce detector defects fixed in release 1; expect_review: checks that must come back as needs_review because the tool could not read what it would need.",
  "cases": {
   "tf-bad": {
    "inputs": "iac",
@@ -214,6 +214,178 @@
     "NM-RES-003",
     "NM-PERF-002",
     "NM-SEC-032"
+   ]
+  },
+  "r1-k8s-generatename": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-033"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-tf-comment-bad": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031"
+   ],
+   "expect_not_fail": [
+    "NM-SEC-012",
+    "NM-RES-003",
+    "NM-RES-007"
+   ]
+  },
+  "r1-tf-comment-good": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-031",
+    "NM-SEC-012",
+    "NM-RES-003",
+    "NM-RES-007"
+   ]
+  },
+  "r1-tf-module": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031",
+    "NM-SEC-012",
+    "NM-SEC-030"
+   ],
+   "expect_not_fail": [],
+   "expect_review": [
+    "NM-RES-003",
+    "NM-RES-007",
+    "NM-SEC-001"
+   ]
+  },
+  "r1-tf-sg": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-030"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-cfn-yaml": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031",
+    "NM-SEC-001",
+    "NM-SEC-030"
+   ],
+   "expect_not_fail": [
+    "NM-RES-007",
+    "NM-SEC-012"
+   ]
+  },
+  "r1-tf-iam": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-001",
+    "NM-SEC-031"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-code-fp": {
+   "set": "regression",
+   "inputs": "code",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-014",
+    "NM-RES-006",
+    "NM-SEC-021",
+    "NM-SEC-033",
+    "NM-PAY-001"
+   ]
+  },
+  "r1-weak-pass": {
+   "set": "regression",
+   "inputs": "code,docs",
+   "expect_fail": [
+    "NM-SUP-002",
+    "NM-MAINT-002",
+    "NM-PERF-003",
+    "NM-MAINT-001",
+    "NM-MAINT-003"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-code-fn": {
+   "set": "regression",
+   "inputs": "code",
+   "expect_fail": [
+    "NM-SEC-020",
+    "NM-SEC-010",
+    "NM-SEC-033",
+    "NM-MAINT-004"
+   ],
+   "expect_not_fail": [],
+   "expect_review": [
+    "NM-RES-006"
+   ]
+  },
+  "r1-k8s-helm-word": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-033",
+    "NM-RES-003"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-k8s-helm-template": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [],
+   "expect_review": [
+    "NM-SEC-033",
+    "NM-RES-003"
+   ]
+  },
+  "r1-k8s-kustomize": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [
+    "NM-SEC-033",
+    "NM-RES-003",
+    "NM-PERF-002"
+   ]
+  },
+  "r1-tf-json": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-031",
+    "NM-SEC-030"
+   ],
+   "expect_not_fail": [
+    "NM-SEC-012"
+   ]
+  },
+  "r1-cfn-json-tls": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [
+    "NM-SEC-013"
+   ],
+   "expect_not_fail": []
+  },
+  "r1-tf-stores": {
+   "set": "regression",
+   "inputs": "iac",
+   "expect_fail": [],
+   "expect_not_fail": [],
+   "expect_review": [
+    "NM-SEC-012",
+    "NM-SEC-031"
    ]
   }
  }
