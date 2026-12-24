@@ -16,7 +16,7 @@ NFR Magic checks a system against 69 non-functional requirements and maps each g
 
 Everything is self-contained: Python 3.9+ standard library and one HTML file. No other skills, packages or network access.
 
-`SKILL_DIR` is the folder containing this file. Run `python3 SKILL_DIR/scripts/nfr_magic.py <command>`. If installed (`pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb`), `nfr-magic <command>` is the same tool. If an `nfr-magic` MCP server is connected, its tools (`nfr_scan`, `nfr_status`, `nfr_get_review_item`, `nfr_record_verdict`, `nfr_render`) do the same steps.
+`SKILL_DIR` is the folder containing this file. Run `python3 SKILL_DIR/scripts/nfr_magic.py <command>`. If installed (`pip install git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899`), `nfr-magic <command>` is the same tool. If an `nfr-magic` MCP server is connected, its tools (`nfr_scan`, `nfr_status`, `nfr_get_review_item`, `nfr_record_verdict`, `nfr_render`) do the same steps.
 
 ## Safety rules (always)
 

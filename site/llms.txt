@@ -3,7 +3,7 @@
 > Open-source agent skill, CLI, MCP server and CI gate that reviews code, infrastructure as code and design documents against non-functional requirements, and maps every gap to security and regulatory controls for UK financial services. Apache-2.0. Python standard library only. Deterministic layer makes no network calls.
 
 ## Use
-- Run: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs --fail-on high`
+- Run: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic ci . --standards uk-fs --fail-on high`
 - Design documents: `nfr-magic scan docs/ --inputs design`, then decide items from `nfr-magic status`, record verdicts in `.nfr-magic/agent-findings.json`, check with `nfr-magic verify`, render with `nfr-magic report`.
 - MCP: `nfr-magic mcp` (tools: nfr_scan, nfr_status, nfr_list_review_items, nfr_get_review_item, nfr_record_verdict, nfr_render, nfr_explain)
 - Exports: SARIF 2.1.0, AWS Security Hub ASFF, OSCAL 1.1.2 assessment results, CSV.

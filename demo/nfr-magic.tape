@@ -5,7 +5,7 @@ Set Width 1200
 Set Height 640
 Set Theme "Builtin Dark"
 Set TypingSpeed 40ms
-Type "uvx nfr-magic ci examples/sample --standards uk-fs --fail-on high"
+Type "nfr-magic ci examples/sample --standards uk-fs --fail-on high"
 Enter
 Sleep 3s
 Type "nfr-magic summary --out .nfr-magic"

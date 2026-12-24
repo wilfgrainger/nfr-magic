@@ -3,7 +3,7 @@
 # Off: export NFR_MAGIC_PUSH_GATE=off. Threshold: NFR_MAGIC_FAIL_ON (default high).
 # Fails closed: once a push is detected, anything but a clean scan blocks it and shows why.
 set -u
-NFR_MAGIC_REF=f09e8c0982d5f6c4055484bddceeae39928fd8cb  # commit the uvx fallback runs; the release script bumps this
+NFR_MAGIC_REF=838d032e06ce252d535babe94516affe88625899  # commit the uvx fallback runs; the release script bumps this
 [ "${NFR_MAGIC_PUSH_GATE:-on}" = "off" ] && exit 0
 block() { { echo "nfr-magic push gate: $1"; echo "Fix it, or set NFR_MAGIC_PUSH_GATE=off to push without the gate."; } >&2; exit 2; }
 input=$(cat)

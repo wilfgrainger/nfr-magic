@@ -9,7 +9,7 @@ nfr-magic runs offline and makes no model calls. It does the deterministic part 
 
 ## Tools
 
-Prefer the `nfr-magic` MCP server that ships with this plugin: `nfr_scan`, `nfr_status`, `nfr_list_review_items`, `nfr_get_review_item`, `nfr_record_verdicts`, `nfr_render`, `nfr_explain`. Without it, run the CLI: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic <command>`. Add `--json` to `status`, `summary` and `gate` for machine-readable output.
+Prefer the `nfr-magic` MCP server that ships with this plugin: `nfr_scan`, `nfr_status`, `nfr_list_review_items`, `nfr_get_review_item`, `nfr_record_verdicts`, `nfr_render`, `nfr_explain`. Without it, run the CLI: `uvx --from git+https://github.com/wilfgrainger/nfr-magic@838d032e06ce252d535babe94516affe88625899 nfr-magic <command>`. Add `--json` to `status`, `summary` and `gate` for machine-readable output.
 
 ## Method
 
