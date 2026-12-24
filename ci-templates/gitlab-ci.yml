@@ -1,16 +1,18 @@
 # Include in .gitlab-ci.yml:
 #   include:
-#     - remote: https://raw.githubusercontent.com/<org>/nfr-magic/v0.2.0/ci-templates/gitlab-ci.yml
+#     - remote: https://raw.githubusercontent.com/wilfgrainger/nfr-magic/<sha of the v0.4.0 release commit>/ci-templates/gitlab-ci.yml
 # Produces a SAST-style report artifact, the HTML report, and fails the pipeline at NFR_FAIL_ON.
 nfr-magic:
   stage: test
   image: python:3.12-slim
   variables:
+    NFR_MAGIC_REF: "f09e8c0982d5f6c4055484bddceeae39928fd8cb"   # commit installed below; the release script bumps this
     NFR_STANDARDS: "uk-fs"
     NFR_FAIL_ON: "high"
     NFR_INPUTS: "code,iac,docs"
   script:
-    - pip install --disable-pip-version-check nfr-magic
+    # a commit archive, not the PyPI name (unregistered) and not git+https (this image has no git)
+    - pip install --disable-pip-version-check "https://github.com/wilfgrainger/nfr-magic/archive/$NFR_MAGIC_REF.tar.gz"
     - nfr-magic ci . --out .nfr-magic --standards "$NFR_STANDARDS" --inputs "$NFR_INPUTS" --fail-on "$NFR_FAIL_ON"
   artifacts:
     when: always

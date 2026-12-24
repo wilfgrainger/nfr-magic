@@ -1,6 +1,6 @@
 {
   "name": "nfr-magic",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "NFR and compliance review for UK financial services: scan code, IaC and design docs, judge each check with cited evidence, have an independent verifier re-check every verdict, and gate pushes on new findings.",
   "author": {
     "name": "nfr-magic contributors",

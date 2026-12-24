@@ -2,7 +2,9 @@
 
 Run: nfr-magic mcp      (or python -m nfr_magic mcp)
 Client config example (Claude Desktop / Claude Code):
-  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]}}}
+  {"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}}}
+
+The server only reads and writes under one root folder: the directory it was started in (or serve(root=...)).
 
 Tools are outcome-level and mirror the CLI. Verdicts are validated server-side: a verdict whose evidence
 does not check out is rejected with the reason, so the model can correct it.
@@ -19,6 +21,25 @@ RESOURCES = {"queue": ("review-queue.json", "application/json", "Undecided revie
 PROMPTS = [{"name": "nfr_review", "description": "Run a full NFR review of a folder with cited evidence",
             "arguments": [{"name": "path", "description": "Folder to review", "required": True},
                           {"name": "standards", "description": "Packs or presets (default uk-fs)", "required": False}]}]
+
+
+ROOT = None  # set by serve()
+
+
+def _under(p):
+    """Real path of p, which must be inside ROOT: the model picks these paths, and scanned content can steer the model."""
+    root = os.path.realpath(ROOT or os.getcwd())
+    full = os.path.realpath(os.path.join(root, _plain(p)))
+    if os.path.commonpath([root, full]) != root:
+        raise ValueError("%s is outside the server root %s" % (p, root))
+    return full
+
+
+def _plain(v):
+    """A value passed to the CLI parser must not be read as an option."""
+    if str(v).startswith("-"):
+        raise ValueError("%r is not a valid value" % v)
+    return str(v)
 
 
 def _locked(out):
@@ -78,14 +99,17 @@ def _cli(argv):
 
 
 def call(name, a):
+    if a.get("out"):
+        a = dict(a, out=_under(a["out"]))
     if name == "nfr_scan":
-        out = a.get("out") or os.path.join(a["path"], ".nfr-magic")
-        argv = ["scan", a["path"], "--out", out]
+        path = _under(a["path"])
+        out = a.get("out") or os.path.join(path, ".nfr-magic")
+        argv = ["scan", "--out", out]
         if a.get("standards"):
-            argv += ["--standards", a["standards"]]
+            argv += ["--standards", _plain(a["standards"])]
         if a.get("inputs"):
-            argv += ["--inputs", a["inputs"]]
-        code, text = _cli(argv)
+            argv += ["--inputs", _plain(a["inputs"])]
+        code, text = _cli(argv + ["--", path])
         _, st = _cli(["status", "--out", out])
         return code, text + "\n" + st
     if name == "nfr_status":
@@ -118,8 +142,8 @@ def call(name, a):
         _, summ = _cli(["summary", "--out", a["out"]])
         return 0, summ
     if name == "nfr_explain":
-        argv = ["explain", a["check"]] + (["--standards", a["standards"]] if a.get("standards") else [])
-        return _cli(argv)
+        argv = ["explain"] + (["--standards", _plain(a["standards"])] if a.get("standards") else [])
+        return _cli(argv + ["--", _plain(a["check"])])
     return 1, "Unknown tool %s" % name
 
 
@@ -151,11 +175,13 @@ def _resource(uri):
     if kind not in RESOURCES:
         raise ValueError("unknown resource %s" % uri)
     fn, mime, _ = RESOURCES[kind]
-    p = os.path.join(q or ".nfr-magic", fn)
+    p = os.path.join(_under(q or ".nfr-magic"), fn)
     return {"contents": [{"uri": uri, "mimeType": mime, "text": open(p, encoding="utf-8").read()}]}
 
 
-def serve(stdin=sys.stdin, stdout=sys.stdout):
+def serve(stdin=sys.stdin, stdout=sys.stdout, root=None):
+    global ROOT
+    ROOT = os.path.realpath(root or os.getcwd())
     def send(obj):
         stdout.write(json.dumps(obj) + "\n")
         stdout.flush()

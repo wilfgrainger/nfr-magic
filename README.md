@@ -25,12 +25,12 @@ An agent skill, CLI, MCP server and CI gate that reviews code, infrastructure as
 ## Install and run
 
 ```bash
-uvx --from git+https://github.com/wilfgrainger/nfr-magic nfr-magic ci . --standards uk-fs    # run without installing
-pip install git+https://github.com/wilfgrainger/nfr-magic && nfr-magic scan . && nfr-magic report    # or install it
+uvx --from git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb nfr-magic ci . --standards uk-fs    # run without installing
+pip install git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb && nfr-magic scan . && nfr-magic report    # or install it
 open .nfr-magic/report.html                                 # one file, no server
 ```
 
-> Not on PyPI yet: install from GitHub as above. Once released, `uvx nfr-magic` and `pip install nfr-magic` work too.
+> Not on PyPI: the name `nfr-magic` is not registered there, so never install it by name. Install from the pinned GitHub commit as above.
 
 On a pull request, gate only on what the change adds and write a PR comment:
 
@@ -115,7 +115,7 @@ Only identifiers and short titles of our own are included. No ISO, CIS, PCI, NCS
 ## CI
 
 ```yaml
-- uses: OWNER/nfr-magic@v0.2.0   # pin to a release commit SHA in production
+- uses: OWNER/nfr-magic@<sha>   # v0.4.0: the release commit SHA
   with:
     standards: uk-fs
     fail-on: high
@@ -126,7 +126,7 @@ Uploads SARIF, attaches the report, writes a job summary and fails the build at 
 ## MCP
 
 ```json
-{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic", "nfr-magic", "mcp"]}}}
+{"mcpServers": {"nfr-magic": {"command": "uvx", "args": ["--from", "git+https://github.com/wilfgrainger/nfr-magic@f09e8c0982d5f6c4055484bddceeae39928fd8cb", "nfr-magic", "mcp"]}}}
 ```
 
 Tools: `nfr_scan`, `nfr_status`, `nfr_list_review_items`, `nfr_get_review_item`, `nfr_record_verdict` (validated server-side), `nfr_render`, `nfr_explain`.

@@ -261,6 +261,10 @@ def merge_authored(derived, authored):
         cur = nodes.get(n["id"], {"parts": [], "file": None, "line": None})
         cur.update({k: v for k, v in n.items() if v is not None})
         cur.setdefault("label", n["id"])
+        try:  # the report interpolates line into HTML
+            cur["line"] = int(cur["line"])
+        except (TypeError, ValueError):
+            cur["line"] = None
         cur["tier"] = cur.get("tier") if cur.get("tier") in LANE_IDS else "compute"
         cur["kind"] = n.get("kind") or kind_for(cur.get("type", ""), cur.get("tech", ""), cur.get("label", ""))
         cur["source"] = "authored" if n["id"] not in {x["id"] for x in derived["nodes"]} else "derived+authored"
